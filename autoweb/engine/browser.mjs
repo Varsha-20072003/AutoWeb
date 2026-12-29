@@ -88,10 +88,7 @@ export class Browser {
       rmSync(portFile, { force: true });
       const args = [
         '--user-data-dir=' + dir, '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
-        '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-extensions',
-        '--disable-default-apps', '--disable-background-networking', '--disable-component-update',
-        '--no-service-autorun',
-        '--disable-features=msEdgeAutoSignIn,msImplicitSignIn,msEdgeFRE,msEdgeAccountConsistency',
+        '--no-first-run', '--no-default-browser-check',
         ...(headless ? ['--headless'] : []), 'about:blank'
       ];
       this.child = spawn(path, args, { stdio: 'ignore', windowsHide: headless });
