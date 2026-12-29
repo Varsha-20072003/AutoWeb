@@ -5,7 +5,7 @@ import getpass
 import hashlib
 import json
 import os
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -13,6 +13,13 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
+
+try:
+    # Validate Windows names even when building the release on another OS.
+    from ntpath import isreserved
+except ImportError:  # Python 3.10–3.12, limited to the ASCII path alphabet below
+    def isreserved(name):
+        return re.fullmatch(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", name.partition(".")[0].upper()) is not None
 
 PIN = ""  # Filled in the independently distributed release installer.
 NOTES = ("autoweb1", "autoweb2", "autoweb3")
@@ -43,7 +50,7 @@ def api(note, endpoint, password, data=None):
     url = f"https://aiaska.me/api/note/{note}/{endpoint}"
     req = urllib.request.Request(url, headers={
         "X-Note-Password": password, "Accept": "application/json",
-        "User-Agent": "AutoWeb/3.0.2 (Python urllib)", "Content-Type": "application/json"
+        "User-Agent": "AutoWeb/3.0.3 (Python urllib)", "Content-Type": "application/json"
     }, data=canonical(data) if data is not None else None)
     with urllib.request.build_opener(NoRedirect).open(req, timeout=30) as response:
         raw = response.read(LIMIT + 1)
@@ -64,8 +71,16 @@ def part_text(note, pin, contents):
     return "".join(matches[0].split())
 
 
+def release_digest(value):
+    pin = value.strip().lower()
+    require(re.fullmatch("[0-9a-f]{64}", pin),
+            "The release SHA-256 must contain 64 hexadecimal characters. "
+            "Copy it from the trusted release or use its pinned installer. The notepad password comes next.")
+    return pin
+
+
 def download(pin, password):
-    require(re.fullmatch("[0-9a-f]{64}", pin), "Supply a trusted release SHA-256 digest")
+    pin = release_digest(pin)
     body = "".join(part_text(note, pin, note_text(note, password)) for note in NOTES)
     raw = base64.b64decode(body, validate=True)
     require(len(raw) <= LIMIT and digest(raw) == pin, "Release checksum mismatch")
@@ -80,7 +95,7 @@ def validate_paths(paths):
                 (len(parts) > 1 and parts[0] in ("autoweb", "examples", "tests", "docs", "tools")),
                 "Unexpected release file")
         require(all(re.fullmatch(r"[A-Za-z0-9_.-]+", p) and not p.endswith(".")
-                    and not PureWindowsPath(p).is_reserved() and p not in (".git", "__pycache__")
+                    and not isreserved(p) and p.lower() not in (".git", "__pycache__")
                     for p in parts), "Unsafe release path")
         require(name.lower() not in seen, "Duplicate release path")
         seen.add(name.lower())
@@ -138,8 +153,15 @@ def preserve(root, dest, receipt):
             shutil.copy2(path, target)
 
 
+def check_destination(root, update):
+    if update:
+        require(root.exists(), f"No installation at {root}. Check the folder or run python setup.py install.")
+    else:
+        require(not root.exists(), f"{root} already exists. For an existing installation, run python setup.py update.")
+
+
 def install(root, files, receipt, update=False):
-    require(root.exists() == update, "Use update for an existing AutoWeb install or choose an unused folder")
+    check_destination(root, update)
     validate_paths(files)
     previous = verify(root) if update else None
     backup = root.with_name(root.name + ".previous")
@@ -201,19 +223,26 @@ def main():
     root = args.dest.absolute()
     if args.command == "doctor":
         return doctor()
+    pin = release_digest(args.sha256) if args.sha256 is not None else PIN
     if args.command == "verify":
-        print("Verified", verify(root, args.sha256 or PIN)["release"])
+        receipt = verify(root, pin)
+        print("Verified", len(receipt["sha256"]), "files for AutoWeb", receipt["version"])
+        print("Release SHA-256:", receipt["release"])
         return
     if args.command == "rollback":
         rollback(root)
         print("Restored", verify(root)["version"])
         return
+    update = args.command == "update"
+    check_destination(root, update)
     doctor()
-    pin = args.sha256 or PIN or input("Trusted release SHA-256: ").strip()
-    files, receipt = download(pin, getpass.getpass())
+    if not pin:
+        pin = release_digest(input("Trusted release SHA-256 (64 hex characters, password comes next): "))
+    files, receipt = download(pin, getpass.getpass("Notepad password (hidden): "))
     print("Verified", len(files), "files for AutoWeb", receipt["version"])
-    install(root, files, receipt, update=args.command == "update")
-    print("Installed in", root, "No downloaded code was executed.")
+    install(root, files, receipt, update=update)
+    print("Updated" if update else "Installed", "AutoWeb", receipt["version"], "in", root)
+    print("Success. Run python setup.py verify to check the installed files.")
 
 
 if __name__ == "__main__":

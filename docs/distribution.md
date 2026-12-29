@@ -14,6 +14,21 @@ Run these commands from the folder containing the standalone installer. The defa
 
 Keep workflows outside managed source files. Changes to managed files, linked paths and collisions block updates. Close running tools before updates. Prior installations are retained as sibling .previous directories and may contain private files. Protect them accordingly. The unpinned source setup.py checks the local receipt for verify when no trusted digest is supplied. A receipt alone cannot prove provenance.
 
+## Updating from 3.0.2
+
+If the 3.0.2 installer printed a warning about `PurePath.is_reserved()` followed by `Installed in`, installation succeeded. Version 3.0.3 replaces this deprecated check and works without that method on Python 3.15.
+
+Close AutoWeb and replace the **outer** `setup.py` with the new pinned installer. Open a terminal in the folder containing that file and the installed `AutoWeb` subfolder. If both folders are named AutoWeb, start in the outer one. Leave the files inside the installed folder unchanged.
+
+```powershell
+python setup.py update
+python setup.py verify
+cd AutoWeb
+python -m autoweb doctor edge
+```
+
+The pinned installer prompts only for the notepad password. With the source copy from GitHub, first paste the 64-character release SHA-256 from the trusted release commit. Wait for the hidden password prompt before entering the notepad password. No characters appear as you type it. Check for the expected version in the verification output. Use `chrome` in the final command for Google Chrome.
+
 ## Maintainers
 
 Review the Git file list, stages and working contents before publishing. Offline builds use the current UTF-8 contents of tracked paths. Publishing requires a clean commit and reads file contents from that commit. The publisher checks the three dedicated notes before appending anything. Never stage credentials, browser profiles, work data or private notes.

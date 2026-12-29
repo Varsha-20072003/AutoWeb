@@ -1,9 +1,10 @@
-# AutoWeb 3.0.2
+# AutoWeb 3.0.3
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
 ## Fixes since 3.0.0
 
+- The installer checks Windows filenames without a deprecated Python API. It validates the release checksum format before asking for the notepad password. [Upgrade an installed copy](docs/distribution.md#updating-from-302).
 - When a background tab needs a click, AutoWeb activates it and checks the target again. Pointer actions take turns while independent reads can run concurrently.
 - Missing write receipts now require review. A saved read-only job can fetch its result again.
 - Page navigation handles URL fragments. Open notifications no longer keep an otherwise idle page waiting.
