@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { check, AutoWebError } from './transport.mjs';
 
 // Each worker owns a page. A failure is a result, never an instruction to resubmit.
-export async function runJobs(browser, items, job, { workers = 2, interval = 0, timeout = 60000, signal } = {}) {
+export async function runJobs(browser, items, job, { workers = 2, interval = 0, timeout = 60000, signal, onResult } = {}) {
   check(Number.isInteger(workers) && workers >= 1 && workers <= 32 && timeout > 0 && interval >= 0,
     'Options', 'Use 1–32 workers, a positive timeout and a nonnegative interval');
   const results = new Array(items.length);
@@ -34,8 +34,11 @@ export async function runJobs(browser, items, job, { workers = 2, interval = 0, 
         if (stop) stop.onabort = null;
         await page?.close().catch(() => {});
       }
+      onResult?.(index, results[index]);
     }
   }
-  await Promise.all(Array.from({ length: Math.min(items.length, workers) }, worker));
+  const workersDone = await Promise.allSettled(Array.from({ length: Math.min(items.length, workers) }, worker));
+  const failed = workersDone.find(worker => worker.status === 'rejected');
+  if (failed) throw failed.reason;
   return results;
 }

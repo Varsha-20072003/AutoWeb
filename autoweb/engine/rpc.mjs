@@ -3,10 +3,10 @@ import { Browser, collect } from '../index.mjs';
 import { Locator } from './locator.mjs';
 import { check } from './transport.mjs';
 
-let browser;
+let browser, journal;
 const tabs = new Map();
 const pageMethods = new Set(['goto','title','url','back','forward','reload','waitFor','waitForUrl','waitForRequest',
-  'waitForResponse','pick','screenshot','dialog','activate','close','download','scrollBy','suggest']);
+  'waitForResponse','pick','screenshot','dialog','activate','close','download','scrollBy','suggest','extract','harvest']);
 const locatorMethods = new Set(['click','doubleClick','rightClick','fill','clear','type','press','check','uncheck',
   'select','hover','scroll','dragTo','upload','screenshot','count','wait','html','attribute','text','value','checked','rows']);
 function remember(page) {
@@ -17,10 +17,27 @@ function remember(page) {
   return page.id;
 }
 async function dispatch({ method, args = [], pageId, spec }) {
+  if (method === 'generate') {
+    const {generate} = await import('../tools/workflow.mjs');
+    return generate(...args);
+  }
   if (method === 'launch') {
     if (args[0].log) args[0].log = event => process.stderr.write(JSON.stringify(event) + '\n');
     browser = await Browser.launch(args[0]);
     return;
+  }
+  if (method === 'journalOpen') {
+    const { Journal } = await import('../tools/checkpoint.mjs');
+    check(!journal, 'Checkpoint', 'One batch at a time per session');
+    journal = new Journal(...args);
+    return {pending:journal.pending, results:journal.results};
+  }
+  if (method === 'journalBegin') return journal.begin(...args);
+  if (method === 'journalFinish') return journal.finish(...args);
+  if (method === 'journalClose' || method === 'closeBrowser') {
+    journal?.close();
+    journal = undefined;
+    if (method === 'journalClose') return;
   }
   if (method === 'closeBrowser') return browser?.close();
   if (method === 'disconnect') return browser.disconnect();
@@ -30,6 +47,11 @@ async function dispatch({ method, args = [], pageId, spec }) {
   if (method === 'pages') return (await browser.pages()).map(remember);
   const page = tabs.get(pageId);
   check(page, 'Page', 'Unknown page');
+  if (method === 'record') { await page.record(); return; }
+  if (['pause','resume','stop'].includes(method)) {
+    check(page.recorder, 'Recording','Start a recording first');
+    return page.recorder[method]();
+  }
   const locator = description => new Locator(page, description);
   if (spec) {
     if (method === 'collect') {
@@ -63,5 +85,6 @@ input.on('line', async line => {
 });
 input.on('close', async () => {
   await starting?.catch(() => {});
+  journal?.close();
   if (browser && !browser.detached && !browser.ended) await browser.close();
 });

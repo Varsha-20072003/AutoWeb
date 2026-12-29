@@ -1,6 +1,12 @@
 import { Browser, detect, windowControl } from './index.mjs';
 
-async function main([command, name, url]) {
+async function main([command, ...args]) {
+  const [name,url,prefix] = args.filter(v=>!v.startsWith('--'));
+  if (command === 'record' || command === 'studio') {
+    const {recordCommand,studioCommand} = await import('./tools/commands.mjs');
+    if (command === 'record') return recordCommand(name,url,prefix);
+    return studioCommand(name ?? (process.platform === 'win32' ? 'edge' : 'chromium'),url,args.filter(v=>v.startsWith('--')));
+  }
   if (command === 'doctor') {
     console.log('Node', process.version, process.platform, detect());
     if (process.platform === 'win32') {
@@ -9,7 +15,7 @@ async function main([command, name, url]) {
     }
     if (!name) return;
   } else if (command !== 'pick' || !name || !url) {
-    throw new Error('Usage: node autoweb/cli.mjs doctor [edge|chrome|chromium] OR pick <browser> <url>');
+    throw new Error('Usage: node autoweb/cli.mjs doctor [edge|chrome|chromium] | pick <browser> <url> | record <browser> <url> [prefix] | studio [browser] [workflow.json]');
   }
   const browser = await Browser.launch({ browser:name, headless:command === 'doctor',
     profile:command === 'doctor' ? null : 'default' });

@@ -160,6 +160,21 @@ export class Browser {
     return this.#attach({ targetId, url: 'about:blank' });
   }
 
+  async batch(items, task, options) {
+    const { batch } = await import('../tools/checkpoint.mjs');
+    return batch(this, items, task, options);
+  }
+
+  async record(page) {
+    if (!page) {
+      const pages = await this.pages();
+      check(pages.length === 1, 'Recording', 'Specify which page to record');
+      page = pages[0];
+    }
+    check(page.browser === this, 'Recording', 'Choose a page in this browser');
+    return page.record();
+  }
+
   run(items, task, options) { return runJobs(this, items, task, options); }
 
   cancel() {

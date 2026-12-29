@@ -2,7 +2,24 @@ import { readFile, writeFile, rename } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { check } from '../engine/transport.mjs';
 
+async function sheet(path, data) {
+  const { execFile } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const script = fileURLToPath(new URL('./sheets.py',import.meta.url));
+  const input = JSON.stringify({path,data});
+  return new Promise((resolve,reject) => {
+    const child = execFile(process.platform === 'win32' ? 'python' : 'python3', [script],
+      { windowsHide:true, maxBuffer:64*1024*1024 }, (error, output) => {
+        if (error) return reject(error);
+        try { resolve(output ? JSON.parse(output) : undefined); } catch (e) { reject(e); }
+      });
+    child.stdin.on('error', reject);
+    child.stdin.end(input);
+  });
+}
+
 export async function readData(path) {
+  if (/\.(xlsx|sqlite3?)$/i.test(path)) return sheet(path);
   const text = (await readFile(path, 'utf8')).replace(/^\uFEFF/, '');
   if (!path.endsWith('.csv')) return JSON.parse(text);
   const rows = [];
@@ -30,6 +47,7 @@ export async function readData(path) {
 }
 
 export async function writeData(path, data) {
+  if (/\.(xlsx|sqlite3?)$/i.test(path)) return sheet(path, data);
   let text = JSON.stringify(data, null, 2);
   if (path.endsWith('.csv')) {
     const fields = [...new Set(data.flatMap(Object.keys))];

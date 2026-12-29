@@ -6,7 +6,10 @@ export class Scope {
   constructor(page, scopes = []) { this.page = page; this.scopes = scopes; }
   frame(selector) { return new Scope(this.page, [...this.scopes, { kind: 'frame', selector }]); }
   shadow(selector) { return new Scope(this.page, [...this.scopes, { kind: 'shadow', selector }]); }
-  find(kind, value, extra) { return new Locator(this.page, { scopes: this.scopes, kind, value, extra }); }
+  find(kind, value, extra) {
+    if (arguments.length === 1) return this.find('smart', kind);
+    return new Locator(this.page, { scopes: this.scopes, kind, value, extra });
+  }
   locator(css) { return this.find('css', css); }
   xpath(path) { return this.find('xpath', path); }
   text(value) { return this.find('text', value); }

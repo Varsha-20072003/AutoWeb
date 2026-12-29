@@ -87,6 +87,34 @@ class AsyncLocator(_Calls):
 class AsyncPage(Scope[AsyncLocator], _Calls):
     _locator = AsyncLocator
 
+    async def extract(self, **fields) -> dict:
+        return await self._call("extract", fields)
+
+    async def extract_many(self, root: str, **fields) -> list[dict]:
+        return await self._call("extract", fields, dict(root=root))
+
+    async def harvest(self, *, table=None, root=None, fields=None, next=None, scroll=None,
+                  limit=20, key=None, settle=350) -> list[dict]:
+        return await self._call("harvest", dict(table=table, root=root, fields=fields, next=next,
+                                            scroll=scroll, limit=limit, key=key, settle=settle))
+
+    async def record(self):
+        """Start a visible recording on this tab. Field values are always placeholders."""
+        await self._call("record")
+        return self
+
+    async def pause(self):
+        await self._call("pause")
+
+    async def resume(self):
+        await self._call("resume")
+
+    async def stop(self) -> dict:
+        return await self._call("stop")
+
+    async def generate(self, flow, language="python", browser="edge") -> str:
+        return await self._call("generate", flow, language, browser)
+
     async def goto(self, url: str) -> None:
         return await self._call("goto", url)
 
@@ -222,4 +250,44 @@ class AsyncBrowser:
                 finally:
                     await page.close()
 
-        return await asyncio.gather(*(task(i, item) for i, item in enumerate(items)))
+        tasks = [asyncio.create_task(task(i, item)) for i, item in enumerate(items)]
+        try:
+            return await asyncio.gather(*tasks)
+        finally:
+            for running in tasks:
+                if not running.done():
+                    running.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def record(self, page=None):
+        """Pass the page to record explicitly when multiple tabs are open."""
+        if page is None:
+            pages = await self.pages()
+            if len(pages) != 1:
+                raise AutoWebError("Recording", "Specify which page to record")
+            page = pages[0]
+        return await page.record()
+
+    async def batch(self, items, job, *, checkpoint, key, revision="1", read_only=False, **options):
+        """Resume an ordered, JSON-serializable batch. Ambiguous writes need review."""
+        items = list(items)
+        state = await self._call("journalOpen", items, dict(checkpoint=str(checkpoint), key=key,
+                                                     revision=revision, readOnly=read_only))
+
+        async def run_one(page, index, _):
+            await self._call("journalBegin", index)
+            try:
+                value = await job(page, items[index], index)
+                result = dict(ok=True, value=value)
+            except Exception as exc:
+                result = dict(ok=False, error=getattr(exc, "code", type(exc).__name__))
+            await self._call("journalFinish", index, result)
+            return result
+
+        try:
+            outcomes = await self.run(state["pending"], run_one, **options)
+            for index, outcome in zip(state["pending"], outcomes):
+                state["results"][index] = outcome["value"] if outcome["ok"] else outcome
+            return state["results"]
+        finally:
+            await self._call("journalClose")

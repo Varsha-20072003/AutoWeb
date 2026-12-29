@@ -1,5 +1,7 @@
 # AutoWeb API guide
 
+See [the v2 guide](v2.md) for smart locators, recording, Studio, resumable batches and extraction.
+
 ## Sessions
 
 Use a named profile to retain local browser state, including authorized sign-ins. On Windows it lives under %LOCALAPPDATA%\.autoweb\profiles. Sign in manually in the dedicated window and complete MFA whenever requested. To wait for sign-in in a Python script, call input() after opening the page. Include all approved login redirect origins in origins. Never include a password or token in a URL, log, screenshot or project file.

@@ -7,6 +7,9 @@ from pathlib import Path
 
 def read_data(path):
     path = Path(path)
+    if path.suffix.lower() in (".xlsx", ".sqlite", ".sqlite3"):
+        from .tools.sheets import read_sheet
+        return read_sheet(path)
     with path.open(encoding="utf-8-sig", newline="") as stream:
         if path.suffix.lower() == ".csv":
             return list(csv.DictReader(stream))
@@ -15,6 +18,9 @@ def read_data(path):
 
 def write_data(path, data):
     path = Path(path)
+    if path.suffix.lower() in (".xlsx", ".sqlite", ".sqlite3"):
+        from .tools.sheets import write_sheet
+        return write_sheet(path, data)
     with path.open("w", encoding="utf-8", newline="") as stream:
         if path.suffix.lower() == ".csv":
             keys = dict.fromkeys(k for row in data for k in row)
@@ -64,6 +70,10 @@ class Scope(Remote, Generic[_Locator]):
 
     def _find(self, kind, value, extra=None) -> _Locator:
         return self._locator(self._bridge, self.id, dict(scopes=self._scopes, kind=kind, value=value, extra=extra))
+
+    def find(self, description: str) -> _Locator:
+        """Match a uniquely named visible control. Fuzzy matches require review."""
+        return self._find("smart", description)
 
     def locator(self, css: str) -> _Locator:
         return self._find("css", css)

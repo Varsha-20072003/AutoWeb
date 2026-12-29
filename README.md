@@ -1,10 +1,20 @@
-# AutoWeb 0.1.0
+# AutoWeb 2.0.0
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
+## New in 2.0
+
+- Record a single tab into editable JSON, Python and JavaScript. Entered values become variables.
+- Locate named controls with `page.find("Employee ID")` and review ranked alternatives with `page.suggest("Employee")`.
+- Resume batches by record ID, with explicit review of uncertain writes.
+- Debug workflows in a local Studio with breakpoints, a timeline and optional screenshots.
+- Extract nested records, paginated tables and virtual grids. Read and write basic XLSX and SQLite files.
+
+See the [v2 walkthrough](docs/v2.md) for examples, limits and safety settings.
+
 ## Start on Windows
 
-Use an approved machine with Node.js 22.4+ and Python 3.10+. Python is optional for JavaScript users with an existing checkout. Run these commands in a new directory containing the trusted release copy of `setup.py`.
+Use an approved machine with Node.js 22.4+ and Python 3.10+. JavaScript needs Python only for the installer and the optional XLSX and SQLite helpers. Run these commands in a new directory containing the trusted release copy of `setup.py`.
 
 ```powershell
 python setup.py doctor
@@ -14,9 +24,15 @@ cd AutoWeb
 node autoweb/cli.mjs doctor edge
 ```
 
+**Upgrading an installed copy** • Place the new pinned installer in the directory containing your AutoWeb folder. Run `python setup.py update` instead of install, then verify. Run Git operations separately in development checkouts.
+
 The release installer prompts for the shared note password. It checks an embedded release digest before writing files. The **source** copy of setup.py requires a trusted digest supplied separately. See [Distribution](docs/distribution.md). If you already have a checkout, skip installation and run the final command in its root.
 
 Use `doctor chrome` for Google Chrome. The probe launches a temporary headless profile and verifies a live connection. A managed browser may allow the DevTools UI while blocking programmatic control. If blocked, stop and check with your administrator.
+
+## Try Studio
+
+From the project root run `python -m autoweb studio edge`. Open the private address printed in the terminal in a separate browser window. Select step number 04 to add a breakpoint and choose Run. Step advances one action at a time. Ctrl+C closes Studio and its target browser.
 
 ## Try the local example
 
@@ -66,7 +82,7 @@ See the [API guide](docs/api.md) for authentication, waits, permissions, file ha
 Run from the root. Browser tests start local HTTP fixtures and use temporary profiles. Set AUTOWEB_BROWSER to edge, chrome or chromium to choose the installed browser. Defaults are Edge on Windows and Chromium elsewhere.
 
 ```powershell
-node --test tests/browser.test.mjs
+node --test tests/browser.test.mjs tests/studio.test.mjs tests/v2.test.mjs
 python -m unittest discover -s tests -v
 ```
 

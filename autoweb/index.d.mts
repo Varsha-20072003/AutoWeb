@@ -105,3 +105,41 @@ export function collect(table: Locator, options?: {
 export function windowControl(options?: {
   action?: 'probe'|'find'|'invoke'; approved?: boolean; title?: string; name?: string
 }): Promise<{available?:boolean;found?:boolean}>;
+
+export interface WorkflowStep {
+  action: 'click' | 'fill' | 'select' | 'check' | 'uncheck' | 'wait' | 'text';
+  css: string;
+  variable?: string;
+}
+export interface Workflow { version: 1; url: string; steps: WorkflowStep[] }
+export interface Recorder {
+  pause(): Promise<void>;
+  resume(): Promise<void>;
+  stop(): Promise<Workflow>;
+}
+export interface Fields {
+  [name: string]: string | {css: string; attr?: string; all?: boolean; fields?: Fields};
+}
+export interface Harvest {
+  table?: string; root?: string; fields?: Fields; key?: string; next?: string;
+  scroll?: string | true; limit?: number; settle?: number;
+}
+export interface BatchOptions extends JobOptions {
+  checkpoint: string; key: string; revision?: string; readOnly?: boolean;
+}
+export interface Browser {
+  record(page?: Page): Promise<Recorder>;
+  batch<T,R>(items: T[], job: (page: Page, item: T, index: number, signal: AbortSignal) => Promise<R>,
+    options: BatchOptions): Promise<(Outcome<R> & {resumed?: boolean; previous?: string})[]>;
+}
+export interface Scope {
+  /** Unique, visible, exact name. Use page.suggest to review partial matches. */
+  find(description: string): Locator;
+}
+export interface Page {
+  record(): Promise<Recorder>;
+  extract(fields: Fields): Promise<Record<string,unknown>>;
+  extract(fields: Fields, options: {root: string}): Promise<Record<string,unknown>[]>;
+  harvest(options?: Harvest): Promise<Record<string,unknown>[]>;
+}
+export function generate(flow: Workflow, language?: 'python'|'javascript', browser?: BrowserName): string;

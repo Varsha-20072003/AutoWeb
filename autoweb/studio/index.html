@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AutoWeb Studio</title>
+<link rel="stylesheet" href="/studio.css">
+<script defer src="/studio.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#baf877"/><path d="m5 23 8-15 8 15m-9-4h11l4-9" fill="none" stroke="#19271f" stroke-width="3"/></svg>AutoWeb <span>Studio</span></div>
+  <div class="connection"><i></i><span id="browser">Connecting</span></div>
+</header>
+<main>
+ <div class="heading"><div><small>WORKFLOW DEBUGGER</small><h1 id="title">Loading session</h1></div>
+ <nav aria-label="Execution controls">
+   <button id="run" disabled><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M5 3v18l15-9z"/></svg> Run</button><button id="step" disabled><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M3 4v16l13-8z M19 4h2v16h-2z"/></svg> Step</button>
+   <button id="pause" disabled><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M5 4h5v16H5z M14 4h5v16h-5z"/></svg> Pause</button><button id="retry" hidden>Retry</button>
+   <button id="stop" disabled><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M5 5h14v14H5z"/></svg> Stop</button>
+ </nav></div>
+ <div class="workspace">
+  <section class="plan">
+   <div class="bar"><h2>Steps <span id="progress"></span></h2><b id="status">Offline</b></div>
+   <progress id="meter" value="0" max="1"></progress>
+   <div id="steps"></div>
+   <footer>Click a step number to toggle a breakpoint.</footer>
+  </section>
+  <section class="inspector">
+   <div class="bar"><h2>Inspector</h2><button id="pick" disabled>⌖ &nbsp;Pick element</button></div>
+   <div class="detail"><small id="caption">CURRENT TARGET</small><pre id="target">—</pre>
+   <small>VARIABLES</small><div id="variables"></div>
+   <div id="snapshots" hidden><small>SNAPSHOTS</small><div id="images"></div><img alt="Target page snapshot" hidden></div>
+   <p id="notice" role="alert"></p></div>
+  </section>
+  <section class="console"><div class="bar"><h2>Execution log</h2><span>LOCAL SESSION</span></div>
+    <div id="events" role="log"></div></section>
+ </div>
+</main>
+</body></html>

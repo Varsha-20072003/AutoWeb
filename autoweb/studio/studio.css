@@ -1,0 +1,46 @@
+*{box-sizing:border-box}
+:root{--ink:#182534;--line:#dce2e7;--green:#106746;--muted:#5d6b79;--mono:ui-monospace,Consolas,monospace}
+body{margin:0;color:var(--ink);background:#f4f6f7;font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+header,.heading,.bar,nav,.brand,.connection,.variable,.row{display:flex;align-items:center;gap:10px}
+header,.heading,.bar{justify-content:space-between}
+header{height:66px;background:#15212c;color:white;padding:0 max(4vw,(100vw - 1220px)/2)}
+.brand{font-size:19px;font-weight:700;letter-spacing:-.6px}.brand span{color:#bac6d3;font-weight:400}
+.connection{font-size:13px;color:#d1dbe4}.connection i{height:8px;width:8px;border-radius:50%;background:#baf877}
+main{width:min(92vw,1220px);margin:34px auto}
+.heading{margin-bottom:22px;flex-wrap:wrap}
+h1,h2,pre,p{margin:0}h1{font-size:clamp(19px,2.5vw,30px);letter-spacing:-.8px;overflow-wrap:anywhere}
+small,.console .bar span{font-size:11px;color:var(--muted);font-weight:700;letter-spacing:1.2px}
+button,input{font:inherit;color:inherit;border:1px solid #cfd7dd;border-radius:7px;background:white;padding:9px 15px;min-width:0}
+button{cursor:pointer;font-size:14px;font-weight:600}button:hover:enabled{border-color:#157850;background:#eff9f3}
+button:disabled{opacity:.45;cursor:default}#run{background:var(--green);color:white;border-color:var(--green)}#run:hover:enabled{background:#084c33}
+#stop{color:#b73838}
+.workspace{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:20px}
+section{background:white;border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 2px 4px #14283c04}
+h2{font-size:16px;font-weight:650;letter-spacing:-.25px}
+.bar{min-height:61px;padding:10px 20px;border-bottom:1px solid var(--line)}
+#progress{margin-left:8px;font:13px var(--mono);color:var(--muted)}
+#status{font-size:12px;font-weight:600;padding:4px 11px;border-radius:20px;text-transform:capitalize;background:#eef1f4}
+#status[data-state=complete],#status[data-state=running]{background:#def7e5;color:var(--green)}
+#status[data-state=error]{background:#fee4e4;color:#8e3030}
+#status[data-state=paused]{background:#fff0d5;color:#8a5200}
+progress{display:block;width:100%;height:3px;appearance:none;border:0;background:#eef2f4}
+progress::-webkit-progress-bar{background:#eef2f4}progress::-webkit-progress-value{background:#23a374}
+#steps{max-height:48vh;overflow:auto}
+.row{height:51px;border-bottom:1px solid #eef1f3;padding:0 18px 0 10px;gap:14px;font-size:14px}
+.row.current{background:#e8f7f0;box-shadow:inset 3px 0 var(--green)}
+.row button{font:13px var(--mono);width:35px;padding:6px 0;color:#647483;border:0;background:none;flex-shrink:0}
+.row button[aria-pressed=true]{background:#ffe0e1;color:#b32237}
+.row strong{width:65px;flex-shrink:0;font-weight:600;text-transform:capitalize}
+.row code{font:13px var(--mono);color:#516271;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row span{margin-left:auto;white-space:nowrap;color:var(--green);font:12px var(--mono)}
+footer,.detail p{font-size:13px;color:var(--muted);padding:14px 20px}
+.detail{padding:20px}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:14px;background:#f3f6f8;border-radius:6px;margin:9px 0 24px;font:14px/1.6 var(--mono)}
+#pick,.variable button,#images button{font-size:13px;padding:6px 10px}
+.variable{margin-top:7px;flex-wrap:wrap}.variable label{width:100%;font-size:13px}.variable input{flex:1;padding:6px 10px}
+#variables{margin:6px 0 22px;color:var(--muted);font-size:14px}#images{margin-top:8px}img{width:100%;margin-top:12px}#notice{color:#b52929;padding:0}
+.console{grid-column:1/-1;color:#e5edf3;background:#182632;border-color:#182632}
+.console .bar{border-color:#30404f;min-height:48px}.console .bar span{color:#a6bbc9}
+#events{height:176px;overflow:auto;padding:10px 20px;font:13px/2 var(--mono)}
+time{margin-right:20px;color:#95aea3}
+@media(max-width:760px){.workspace{grid-template-columns:100%}main{margin:20px auto}.heading{gap:14px}nav{gap:5px;flex-wrap:wrap}button{padding:8px 11px}.row{gap:6px;padding-right:10px}.connection{font-size:12px}.brand{gap:6px}.bar{padding:10px 14px}}
+nav svg{vertical-align:-3px;margin-right:3px}

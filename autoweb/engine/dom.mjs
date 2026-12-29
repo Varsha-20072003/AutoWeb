@@ -11,7 +11,60 @@ export function inspect(spec, op, arg, origin) {
     BUTTON: 'button', A: 'link', SELECT: 'combobox', TEXTAREA: 'textbox', TABLE: 'table',
     INPUT: ({ checkbox: 'checkbox', radio: 'radio', submit: 'button', button: 'button', search: 'searchbox' })[el.type] || 'textbox'
   })[el.tagName];
+  // Rank semantic names above implementation details. Never act on partial matches.
+  function rank(query) {
+    const normalize = text => clean(text).normalize('NFKC')
+      .replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/[\s_-]+/g, ' ').trim();
+    const target = normalize(query);
+    if (!target) return [];
+    const words = new Set(target.split(' '));
+    const result = [];
+    const controls = root.querySelectorAll('input,textarea,select,button,a[href],[role],[contenteditable=true],[data-testid]');
+    for (const el of controls) {
+      if (el.type === 'password' || el.closest('[inert],[aria-hidden=true]') ||
+          !el.checkVisibility({opacityProperty:true, visibilityProperty:true})) continue;
+      const group = el.closest('fieldset,section,[role=group]');
+      const context = group?.getAttribute('aria-label') || group?.querySelector('legend,h2,h3')?.innerText;
+      const phrases = [
+        [el.getAttribute('aria-label'),100], [el.getAttribute('aria-labelledby')?.split(/\s+/)
+          .map(id=>root.getElementById(id)?.textContent).join(' '),100],
+        ...labels(el).map(label=>[label,100]),
+        [el.matches('button,a,[role=button],[role=link]') ? el.innerText : '',100],
+        [el.matches('input[type=submit],input[type=button]') ? el.value : '',100],
+        [el.getAttribute('placeholder'),96], [el.title,95], [el.getAttribute('data-testid'),94],
+        [el.getAttribute('name'),93], [el.id,92]
+      ];
+      let score = 0;
+      for (const [text, weight] of phrases) {
+        const phrase = normalize(text);
+        if (!phrase) continue;
+        if (target === phrase) score = Math.max(score, weight);
+        if (context && normalize(context + ' ' + phrase) === target) score = Math.max(score, 98);
+        const tokens = new Set(phrase.split(' '));
+        const common = [...words].filter(w=>tokens.has(w)).length;
+        const partial = phrase.includes(target) || target.includes(phrase);
+        score = Math.max(score, Math.round(85 * 2 * common / (words.size + tokens.size)), partial ? 45 : 0);
+      }
+      if (score) result.push({ el, score });
+    }
+    return result.sort((a,b)=>b.score-a.score);
+  }
+  function suggestion({el,score}) {
+    for (const attr of ['data-testid','aria-label','name','placeholder','id']) {
+      const value = el.getAttribute(attr);
+      if (!value) continue;
+      const css = el.localName + '[' + attr + '=' + CSS.escape(value) + ']';
+      if (root.querySelectorAll(css).length === 1) return {css, score};
+    }
+    let css = '';
+    for (let n=el; n?.parentElement; n=n.parentElement) {
+      css = n.localName + ':nth-child(' + ([...n.parentElement.children].indexOf(n)+1) + ')' + (css && ' > ' + css);
+      if (root.querySelectorAll(css).length === 1) return {css, score};
+    }
+    return null;
+  }
   function find({ kind, value, extra }) {
+    if (kind === 'smart') return rank(value).filter(r=>r.score>=90).map(r=>r.el);
     if (kind === 'css') return [...root.querySelectorAll(value)];
     if (kind === 'xpath') {
       const nodes = (root.ownerDocument || root).evaluate(value, root, null, 7);
@@ -45,6 +98,7 @@ export function inspect(spec, op, arg, origin) {
     } else root = host.shadowRoot;
     if (!root) return { wait: 'open shadow root missing' };
   }
+  if (op === 'suggest') return { value: rank(spec.value).slice(0, 5).map(suggestion).filter(Boolean) };
   const matches = find(spec);
   if (op === 'count') return { value: matches.length };
   if (!matches.length) return { wait: 'no match' };

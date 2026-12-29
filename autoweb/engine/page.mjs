@@ -126,6 +126,7 @@ export class Page extends Scope {
   }
 
   event(method, p) {
+    if (method === 'Runtime.bindingCalled') this.recorder?.receive(p);
     const emit = data => { for (const fn of this.#waiters) fn(data); };
     if (method === 'Fetch.requestPaused') {
       const requestId = p.requestId;
@@ -224,29 +225,21 @@ export class Page extends Scope {
       await this.evaluate(amount => window.scrollBy(0, amount), [pixels]);
   }
 
-  async suggest(text) {
-    await this.origin();
-    return this.evaluate(query => {
-      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-      const nodes = document.querySelectorAll('button,input,textarea,select,a,[role],[data-testid]');
-      const matches = [];
-      for (const el of nodes) {
-        const attrs = ['aria-label', 'data-testid', 'placeholder', 'name', 'id'];
-        const label = [el.innerText, el.labels?.[0]?.innerText, ...attrs.map(a => el.getAttribute(a))].join(' ').toLowerCase();
-        const score = words.filter(word => label.includes(word)).length;
-        if (!score) continue;
-        for (const attr of attrs) {
-          const value = el.getAttribute(attr);
-          if (!value) continue;
-          const css = el.localName + '[' + attr + '=' + CSS.escape(value) + ']';
-          if (document.querySelectorAll(css).length === 1) {
-            matches.push({ css, score });
-            break;
-          }
-        }
-      }
-      return matches.sort((a,b) => b.score - a.score).slice(0, 5);
-    }, [text]);
+  suggest(text) { return this.find(text).read('suggest'); }
+
+  async extract(fields, { root } = {}) {
+    const { extract } = await import('../tools/extract.mjs');
+    return extract(this, fields, root);
+  }
+
+  async harvest(options = {}) {
+    const { harvest } = await import('../tools/extract.mjs');
+    return harvest(this, options);
+  }
+
+  async record() {
+    const { Recorder } = await import('../tools/recorder.mjs');
+    return Recorder.start(this);
   }
 
   async pick(timeout = 60000) {

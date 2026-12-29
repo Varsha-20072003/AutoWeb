@@ -1,0 +1,119 @@
+import { randomUUID } from 'node:crypto';
+import { check } from '../engine/transport.mjs';
+
+// Runs only in this tab's isolated world on the selected origin. Never read input values.
+function observe(origin, binding) {
+  if (window !== top || location.origin !== origin || window.__awRecording) return;
+  const controller = new AbortController();
+  const badge = document.createElement('div');
+  const shadow = badge.attachShadow({mode:'closed'});
+  badge.style.cssText = 'all:initial;position:fixed;right:14px;top:14px;z-index:2147483647;pointer-events:none';
+  const label = document.createElement('span');
+  label.style.cssText = 'font:bold 13px system-ui;background:#311424;color:#fff;border:2px solid #ff6986;border-radius:9px;padding:6px 10px';
+  label.textContent = '● AutoWeb recording';
+  shadow.append(label);
+  function show() { document.documentElement?.append(badge); }
+  if (document.documentElement) show();
+  else document.addEventListener('DOMContentLoaded',show,{once:true,signal:controller.signal});
+  window.__awRecording = () => { controller.abort(); badge.remove(); delete window.__awRecording; };
+
+  function selector(el) {
+    for (const attr of ['data-testid','id','name']) {
+      const token = el.getAttribute(attr);
+      if (!token || !/^[a-zA-Z_][a-zA-Z_.:-]{0,60}$/.test(token)) continue;
+      const css = el.localName + '[' + attr + '="' + token + '"]';
+      if (document.querySelectorAll(css).length === 1) return css;
+    }
+    let path = '';
+    for (let n=el; n?.parentElement; n=n.parentElement) {
+      const index = [...n.parentElement.children].indexOf(n) + 1;
+      path = n.localName + ':nth-child(' + index + ')' + (path && ' > ' + path);
+      if (document.querySelectorAll(path).length === 1) return path;
+    }
+    return null;
+  }
+  function capture(event) {
+    if (!event.isTrusted || !badge.isConnected || !event.target.closest) return;
+    const el = event.target.closest('input,textarea,select,button,a[href],[role=button]');
+    if (!el || el.closest('[data-autoweb-private]')) return;
+    const hints = [el.name,el.id,el.autocomplete,el.placeholder,el.getAttribute('aria-label')].join(' ');
+    if (/pass(word|code)?|secret|token|otp|one.time|credit|cc-|card|cvc|cvv|pin|auth|login|email|user.?name/i.test(hints)) return;
+    if (el.form?.querySelector('input[type=password]')) return;
+    let action;
+    if (event.type === 'click') {
+      if (!el.matches('button,a[href],[role=button],input[type=submit],input[type=button]')) return;
+      action = 'click';
+    } else if (el.matches('select')) action = 'select';
+    else if (el.matches('input[type=checkbox],input[type=radio]')) action = el.checked ? 'check' : 'uncheck';
+    else if (el.matches('textarea') || ['text','number','search','url'].includes(el.type)) action = 'fill';
+    if (!action) return;
+    const css = selector(el);
+    if (css) window[binding](JSON.stringify({action, css}));
+  }
+  for (const event of ['click','change']) document.addEventListener(event,capture,{capture:true,signal:controller.signal});
+}
+
+export class Recorder {
+  static async start(page) {
+    check(!page.recorder, 'Recording', 'This page already has a recorder');
+    const origin = await page.origin();
+    const url = new URL(await page.url());
+    url.search = url.hash = '';
+    const recorder = new Recorder(page, origin, url.href);
+    page.recorder = recorder;
+    try {
+      await page.send('Runtime.enable');
+      await page.send('Runtime.addBinding', {name:recorder.binding,executionContextName:'AutoWeb'});
+      await recorder.resume();
+      return recorder;
+    } catch (error) {
+      await recorder.stop().catch(()=>{});
+      throw error;
+    }
+  }
+
+  constructor(page, origin, url) {
+    this.page = page;
+    this.origin = origin;
+    this.binding = 'aw_' + randomUUID().replaceAll('-','');
+    this.flow = {version:1,url,steps:[]};
+    this.paused = true;
+  }
+
+  receive({name,payload}) {
+    if (name !== this.binding || this.paused || this.flow.steps.length >= 1000) return;
+    const {action,css} = JSON.parse(payload);
+    const step = {action,css};
+    if (['fill','select'].includes(action)) step.variable = 'field_' + (this.flow.steps.length+1);
+    this.flow.steps.push(step);
+  }
+
+  async pause() {
+    if (this.paused) return;
+    this.paused = true;
+    await this.page.send('Page.removeScriptToEvaluateOnNewDocument',{identifier:this.script});
+    await this.page.evaluate(()=>window.__awRecording?.());
+  }
+
+  async resume() {
+    check(this.page.recorder === this && await this.page.origin() === this.origin,'Recording','Resume on the original page');
+    if (!this.paused) return;
+    const args = [this.origin,this.binding];
+    const source = '(' + observe.toString() + ')(...' + JSON.stringify(args) + ')';
+    const {identifier} = await this.page.send('Page.addScriptToEvaluateOnNewDocument',{source,worldName:'AutoWeb'});
+    this.script = identifier;
+    this.paused = false;
+    await this.page.evaluate(observe,args);
+  }
+
+  async stop() {
+    if (this.page.recorder === this) {
+      try { await this.pause(); }
+      finally {
+        this.page.recorder = undefined;
+        await this.page.send('Runtime.removeBinding',{name:this.binding}).catch(()=>{});
+      }
+    }
+    return this.flow;
+  }
+}

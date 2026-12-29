@@ -4,3 +4,8 @@ __pycache__/
 dist/
 artifacts/
 .env
+recording.json
+recording.py
+recording.mjs
+report.json
+titles.json

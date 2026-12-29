@@ -88,6 +88,34 @@ class Locator(_Calls):
 class Page(Scope[Locator], _Calls):
     _locator = Locator
 
+    def extract(self, **fields) -> dict:
+        return self._call("extract", fields)
+
+    def extract_many(self, root: str, **fields) -> list[dict]:
+        return self._call("extract", fields, dict(root=root))
+
+    def harvest(self, *, table=None, root=None, fields=None, next=None, scroll=None,
+                  limit=20, key=None, settle=350) -> list[dict]:
+        return self._call("harvest", dict(table=table, root=root, fields=fields, next=next,
+                                            scroll=scroll, limit=limit, key=key, settle=settle))
+
+    def record(self):
+        """Start a visible recording on this tab. Field values are always placeholders."""
+        self._call("record")
+        return self
+
+    def pause(self):
+        self._call("pause")
+
+    def resume(self):
+        self._call("resume")
+
+    def stop(self) -> dict:
+        return self._call("stop")
+
+    def generate(self, flow, language="python", browser="edge") -> str:
+        return self._call("generate", flow, language, browser)
+
     def goto(self, url: str) -> None:
         return self._call("goto", url)
 
@@ -223,3 +251,36 @@ class Browser:
                     time.sleep(interval / 1000)
                 results.append(pool.submit(task, index, item))
             return [r.result() for r in results]
+
+    def record(self, page=None):
+        """Pass the page to record explicitly when multiple tabs are open."""
+        if page is None:
+            pages = self.pages()
+            if len(pages) != 1:
+                raise AutoWebError("Recording", "Specify which page to record")
+            page = pages[0]
+        return page.record()
+
+    def batch(self, items, job, *, checkpoint, key, revision="1", read_only=False, **options):
+        """Resume an ordered, JSON-serializable batch. Ambiguous writes need review."""
+        items = list(items)
+        state = self._call("journalOpen", items, dict(checkpoint=str(checkpoint), key=key,
+                                                     revision=revision, readOnly=read_only))
+
+        def run_one(page, index, _):
+            self._call("journalBegin", index)
+            try:
+                value = job(page, items[index], index)
+                result = dict(ok=True, value=value)
+            except Exception as exc:
+                result = dict(ok=False, error=getattr(exc, "code", type(exc).__name__))
+            self._call("journalFinish", index, result)
+            return result
+
+        try:
+            outcomes = self.run(state["pending"], run_one, **options)
+            for index, outcome in zip(state["pending"], outcomes):
+                state["results"][index] = outcome["value"] if outcome["ok"] else outcome
+            return state["results"]
+        finally:
+            self._call("journalClose")
