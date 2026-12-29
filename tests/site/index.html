@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>AutoWeb fixture</title>
+<style>body {font:16px system-ui} button,input {padding:5px}</style>
+<label>Name<input id="name" placeholder="Name here"></label>
+<button id="go" data-testid="save">Save</button>
+<input type="checkbox" id="box">
+<select id="color"><option>red</option><option>blue</option></select>
+<button id="ask" onclick="this.textContent=prompt('name')">Ask</button>
+<output id="result"></output>
+<table id="report"><tr><th>Key</th><th>Value</th></tr><tr><td>A</td><td id="row">1</td></tr></table>
+<button id="next" onclick="row.textContent='2'; this.disabled=true">Next</button>
+<input type="file" id="file">
+<a href="/file" download>Download</a>
+<div id="host"></div>
+<iframe srcdoc="<button onclick='this.innerText=42'>Frame</button>"></iframe>
+<script>
+host.attachShadow({mode:'open'}).innerHTML='<button onclick="this.innerText=44">Shadow</button>';
+go.onclick = async () => {
+  await fetch('/api?val=test');
+  setTimeout(() => {result.innerHTML='<b>Saved</b>';},120);
+};
+setTimeout(()=> {const el=document.createElement('div');el.id='late';el.textContent='ready';document.body.append(el);},100);
+</script>
