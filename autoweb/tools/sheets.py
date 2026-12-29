@@ -40,6 +40,8 @@ def _worksheet(headers, rows):
     for i, record in enumerate([headers, *rows], 1):
         row = ET.SubElement(data, "row", r=str(i))
         for j, value in enumerate(record, 1):
+            if isinstance(value, (dict, list, tuple, set, frozenset)):
+                raise ValueError(f"Expected a scalar Excel field at row {i}")
             text = "" if value is None else str(value)
             if len(text) > 32767 or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", text):
                 raise ValueError("Invalid Excel text cell")
@@ -122,6 +124,9 @@ def _read_book(path, name=None):
         for row in sheet.findall(".//{*}sheetData/{*}row"):
             fields = {}
             for cell in row.findall("{*}c"):
+                # Excel often saves empty formatted cells beyond the data range.
+                if not len(cell) and cell.get("s") is not None:
+                    continue
                 ref = re.fullmatch("([A-Z]+)[0-9]+", cell.get("r", ""))
                 if not ref or ref[1] in fields:
                     raise ValueError("Invalid or duplicate cell reference")

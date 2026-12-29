@@ -1,7 +1,10 @@
 """Concurrent JSON lines transport to the local Node process."""
 import asyncio
 import json
+import os
+import shutil
 import subprocess
+import sys
 import threading
 from concurrent.futures import Future
 from itertools import count
@@ -13,6 +16,18 @@ class AutoWebError(RuntimeError):
         self.outcome = outcome
         super().__init__(message)
         self.code = code
+
+
+def node_command(script, *args):
+    node = shutil.which("node")
+    if not node:
+        raise AutoWebError("Runtime", "Node.js 22.4+ is required. Install an approved Node.js LTS "
+                           "release and make node available on PATH.")
+    return [node, str(script), *args]
+
+
+def engine_env():
+    return {**os.environ, "AUTOWEB_PYTHON": sys.executable}
 
 
 def _validate_numbers(value):
@@ -31,8 +46,8 @@ def _validate_numbers(value):
 class Bridge:
     def __init__(self):
         script = Path(__file__).parent / "engine" / "rpc.mjs"
-        self.proc = subprocess.Popen(["node", str(script)], stdin=subprocess.PIPE,
-                                     stdout=subprocess.PIPE, encoding="utf-8")
+        self.proc = subprocess.Popen(node_command(script), stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, encoding="utf-8", env=engine_env())
         self.lock = threading.Lock()
         self.ids = count(1)
         self.pending = {}

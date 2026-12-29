@@ -1,6 +1,14 @@
-# AutoWeb 3.0.0
+# AutoWeb 3.0.1
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
+
+## Fixes in 3.0.1
+
+- Missing write receipts now require review. A saved read-only job can fetch its result again.
+- Page navigation handles URL fragments. Open notifications no longer keep an otherwise idle page waiting.
+- Table extraction waits for `aria-busy` to clear, skips hidden rows and stops at hidden Next buttons.
+- Form actions reject missing values, disabled controls and ambiguous option values. Downloads check for an existing file before clicking.
+- Spreadsheet imports skip formatted empty Excel cells. Invalid exports leave the previous file intact. [See the upgrade notes](docs/v3.md#upgrading-to-301).
 
 ## New in 3.0
 
@@ -33,14 +41,33 @@ See the [v2 walkthrough](docs/v2.md) for examples, limits and safety settings.
 
 ## Start on Windows
 
-Use an approved machine with Node.js 22.4+ and Python 3.10+. JavaScript needs Python only for the installer and the optional XLSX and SQLite helpers. Run these commands in a new directory containing the trusted release copy of `setup.py`.
+**No pip or npm packages are needed.** Your scripts can be entirely Python. The automation engine uses Node.js in the background.
+
+| Component | Requirement |
+| --- | --- |
+| Python | Standard Python 3.10 or later |
+| Node.js | 22.4 or later on PATH. Use an approved LTS release such as Node 24 |
+| Browser | One installed Edge or Chrome with permission for local DevTools automation |
+
+Python alone can run `read_data`, `write_data`, `iter_data`, `write_rows` and `write_workbook`. Basic XLSX files work without Microsoft Excel. Browser control, Studio, project commands, workflow helpers, `prepare_rows` and batch recovery use Node.js. No JavaScript authoring, WebDriver or browser extension is required.
+
+**Offline ZIP** — Extract the entire archive, open PowerShell in the folder containing `setup.py` and the `AutoWeb` subfolder and run these checks.
+
+```powershell
+python setup.py verify
+python setup.py doctor
+cd AutoWeb
+python -m autoweb doctor edge
+```
+
+**Online installer** — From a new folder containing only the trusted release copy of `setup.py`, run these commands.
 
 ```powershell
 python setup.py doctor
 python setup.py install
 python setup.py verify
 cd AutoWeb
-node autoweb/cli.mjs doctor edge
+python -m autoweb doctor edge
 ```
 
 **Upgrading an installed copy** • Place the new pinned installer in the directory containing your AutoWeb folder. Run `python setup.py update` instead of install, then verify. Run Git operations separately in development checkouts.

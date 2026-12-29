@@ -3,6 +3,13 @@ import { validateCondition } from './waits.mjs';
 import { inspect } from './dom.mjs';
 import { check, AutoWebError } from './transport.mjs';
 
+function controlValue(value) {
+  check(['string','number','boolean'].includes(typeof value),'Data','A form value must be text, a number or a boolean');
+  if (typeof value==='number') check(Number.isFinite(value) && Math.abs(value)<=Number.MAX_SAFE_INTEGER,
+    'Precision','Supply exact numbers and long identifiers as strings');
+  return String(value);
+}
+
 export class Scope {
   constructor(page, scopes = []) { this.page = page; this.scopes = scopes; }
   frame(selector) { return new Scope(this.page, [...this.scopes, { kind: 'frame', selector }]); }
@@ -64,6 +71,7 @@ export class Locator {
   async action(type, arg, options = {}) {
     if (options.expect != null) validateCondition(options.expect);
     return operation({timeout:options.timeout ?? this.page.browser.timeout,signal:options.signal},async()=>{
+      if (['fill','type','select'].includes(type)) arg=controlValue(arg);
       await this.perform(type,arg,options);
       if (options.expect && !this.page.browser.policy.dryRun)
         await this.page.waitUntil(typeof options.expect === 'string' ? {text:options.expect} : options.expect, options);
@@ -107,13 +115,13 @@ export class Locator {
       if (type === 'press') return page.key(arg);
       if (type === 'fill' && arg === '') await page.key('Backspace');
       else {
-        const chunks = type === 'type' ? Array.from(String(arg)) : [String(arg)];
+        const chunks = type === 'type' ? Array.from(arg) : [arg];
         for (const text of chunks) {
           check(await invoke('focused'), 'Locator','Field lost focus before text insertion');
           await page.send('Input.insertText', { text });
         }
       }
-      if (type === 'fill') await verify('value',String(arg));
+      if (type === 'fill') await verify('value',arg);
       return;
     }
     if (type === 'check' && await invoke('toggle') === arg) return;

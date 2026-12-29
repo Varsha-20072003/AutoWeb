@@ -14,6 +14,7 @@ export class Page extends Scope {
   #requests = new Map();
   #activity = performance.now();
   #downloads = new Map();
+  #downloading = false;
   #dialog = { accept: false };
 
   constructor(browser, info, sessionId) {
@@ -57,7 +58,10 @@ export class Page extends Scope {
   }
 
   async frameInfo() { return (await this.send('Page.getFrameTree')).frameTree.frame; }
-  async url() { return (await this.frameInfo()).url; }
+  async url() {
+    const frame=await this.frameInfo();
+    return frame.url+(frame.urlFragment ?? '');
+  }
   async origin() { return this.browser.policy.verify(await this.url()); }
   async title() { await this.origin(); return this.evaluate(() => document.title); }
   activate() { return this.send('Page.bringToFront'); }
@@ -121,7 +125,8 @@ export class Page extends Scope {
     }
     await this.until(async () => {
       const frame = await this.frameInfo();
-      return frame.loaderId !== before.loaderId ? this.#loaded.has(frame.loaderId) : frame.url !== before.url;
+      return frame.loaderId !== before.loaderId ? this.#loaded.has(frame.loaderId) :
+        frame.url !== before.url || frame.urlFragment !== before.urlFragment;
     });
     await this.origin();
   }
@@ -226,9 +231,16 @@ export class Page extends Scope {
       if (req) emit({ kind: 'response', method: req.method, url: p.response?.url ?? req.url,
         status: p.response?.status ?? 0, ms: Math.round((p.timestamp - req.start) * 1000) });
     }
+    // An open EventSource is a notification subscription, not pending page work.
+    if (method==='Network.responseReceived' && p.type==='EventSource') {
+      this.#requests.delete(p.requestId);
+      this.#activity=performance.now();
+    }
     if (['Network.loadingFinished', 'Network.loadingFailed'].includes(method)) this.#requests.delete(p.requestId);
-    if (method === 'Browser.downloadWillBegin' && p.frameId === this.frameId)
+    if (method === 'Browser.downloadWillBegin' && p.frameId === this.frameId) {
       this.#downloads.set(p.guid, p.suggestedFilename);
+      emit({kind:'downloadStart',guid:p.guid});
+    }
     if (method === 'Browser.downloadProgress' && p.state !== 'inProgress' && this.#downloads.has(p.guid)) {
       emit({ kind: 'download', guid: p.guid, name: this.#downloads.get(p.guid), state: p.state });
       this.#downloads.delete(p.guid);
@@ -239,12 +251,12 @@ export class Page extends Scope {
     check(!trigger || trigger.page === this,'Locator','Trigger must belong to the watched page');
     return operation({timeout:options.timeout ?? this.browser.timeout,signal:options.signal},async signal=>{
       const state=dispatchState();
-      const early=new Set(this.#requests.keys());
+      const early=new Set(kind==='download' ? this.#downloads.keys() : this.#requests.keys());
       let listener, abort;
       const wait = new Promise((resolve,reject)=>{
         listener = (event,id) => {
-          if (trigger && !state.sent && event.kind==='request') early.add(id);
-          if (trigger && event.kind!=='closed' && (!state.sent || early.has(id))) return;
+          if (trigger && !state.sent && (event.kind==='request' || event.kind==='downloadStart')) early.add(event.guid ?? id);
+          if (trigger && event.kind!=='closed' && (!state.sent || early.has(event.guid ?? id))) return;
           if (event.kind === 'closed') reject(new AutoWebError('Cancelled','Page closed'));
           else if (event.kind === kind && match(event)) resolve(event);
         };
@@ -281,15 +293,24 @@ export class Page extends Scope {
 
   async download(trigger, name, options = {}) {
     const policy = this.browser.policy;
-    const dest = policy.file('download', name);
     if (!policy.permit(await this.origin(), 'download', options.approval)) return;
-    const event = await this.#watch('download', () => true, options, trigger);
-    check(event.state === 'completed', 'Download', 'Download cancelled');
-    const src = policy.file('download', event.guid);
-    guard();
-    await copyFile(src, dest, constants.COPYFILE_EXCL);
-    await unlink(src);
-    return dest;
+    const dest=policy.downloadTarget(name);
+    const key=process.platform==='win32' ? dest.toLowerCase() : dest;
+    check(!this.#downloading && !policy.downloads.has(key),'Download','Download already in progress');
+    this.#downloading=true;
+    policy.downloads.add(key);
+    try {
+      const event = await this.#watch('download', () => true, options, trigger);
+      check(event.state === 'completed', 'Download', 'Download cancelled');
+      const src = policy.file('download', event.guid);
+      guard();
+      await copyFile(src, dest, constants.COPYFILE_EXCL);
+      await unlink(src);
+      return dest;
+    } finally {
+      policy.downloads.delete(key);
+      this.#downloading=false;
+    }
   }
 
   async capture(options) {

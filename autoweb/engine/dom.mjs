@@ -115,9 +115,15 @@ export function inspect(spec, op, arg, origin) {
   if (op === 'suggest') return { value: rank(spec.value).slice(0, 5).map(suggestion).filter(Boolean) };
   const matches = find(spec);
   if (op === 'count') return { value: matches.length };
+  if (op === 'canAdvance' && !matches.length) return { value: false };
   if (!matches.length) return { wait: 'no match' };
   if (matches.length !== 1) return { error: 'Ambiguous locator (' + matches.length + ' matches)' };
   const el = matches[0];
+  const visible = node => node.checkVisibility({visibilityProperty:true,opacityProperty:true});
+  const disabled = () => el.matches(':disabled') || el.closest('[aria-disabled=true i],[inert]') ||
+    ancestors.some(({host})=>host.closest('[aria-disabled=true i],[inert]'));
+  if (op === 'canAdvance') return { value: visible(el) && !el.hasAttribute('disabled') && !disabled() };
+  if ((pointing || ['file','select','focus','focused'].includes(op)) && disabled()) return {wait:'disabled'};
   const fire = type => el.dispatchEvent(new el.ownerDocument.defaultView.Event(type, { bubbles: true, composed: true }));
   switch (op) {
     case 'text': return { value: el.innerText ?? el.textContent };
@@ -132,9 +138,11 @@ export function inspect(spec, op, arg, origin) {
     case 'file': return el.type === 'file' ? el : null;
     case 'rows': {
       if (!el.rows) return { error: 'Expected a table' };
-      const matrix = [...el.rows].map(row => [...row.cells].map(c => c.innerText.trim()));
+      if (el.closest('[aria-busy=true i]')) return {wait:'table loading'};
+      const rows = [...el.rows].filter(visible);
+      const matrix = rows.map(row => [...row.cells].map(c => c.innerText.trim()));
       if (!matrix.length) return { value: [] };
-      const headings = [...el.rows[0].cells].some(c => c.tagName === 'TH') ?
+      const headings = [...rows[0].cells].some(c => c.tagName === 'TH') ?
         matrix.shift() : matrix[0].map((_, i) => 'column' + (i + 1));
       if (new Set(headings).size !== headings.length || matrix.some(r => r.length !== headings.length))
         return { error: 'Expected unique headers and a rectangular table' };
@@ -151,7 +159,8 @@ export function inspect(spec, op, arg, origin) {
       }
       return { value: true };
     case 'select':
-      if (!el.options || ![...el.options].some(o => o.value === arg && !o.disabled))
+      const options=el.options && [...el.options].filter(o=>o.value===arg);
+      if (options?.length!==1 || options[0].matches(':disabled') || options[0].closest('[aria-disabled=true i],[inert]'))
         return { error: 'Expected a selectable option value' };
       el.value = arg;
       fire('input');
@@ -168,7 +177,6 @@ export function inspect(spec, op, arg, origin) {
     return { wait: 'not visible' };
   const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
   if (pointing) {
-    if (el.matches(':disabled,[aria-disabled=true]')) return { wait: 'disabled' };
     if (!el.contains(root.elementFromPoint(cx, cy))) return { wait: 'covered' };
     let x=cx, y=cy;
     for (const parent of ancestors.reverse()) {

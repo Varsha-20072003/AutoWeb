@@ -5,7 +5,7 @@ import os
 import json
 from pathlib import Path
 
-from .tools.rows import iter_data, write_rows
+from .tools.rows import iter_data, parse_json, validate_json_keys, write_rows
 
 
 def write_workbook(path, sheets):
@@ -24,7 +24,7 @@ def read_data(path, *, sheet=None):
     if ext in (".csv", ".jsonl"):
         return list(iter_data(path))
     with path.open(encoding="utf-8-sig") as stream:
-        return json.load(stream)
+        return parse_json(stream.read())
 
 
 def _local(method, *args):
@@ -73,6 +73,7 @@ def write_data(path, data, *, safe_csv=False):
         with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False,
                                          encoding="utf-8", newline="") as stream:
             temp = Path(stream.name)
+            validate_json_keys(data)
             json.dump(data, stream, ensure_ascii=False, indent=2, allow_nan=False)
             stream.flush()
             os.fsync(stream.fileno())

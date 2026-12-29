@@ -10,6 +10,19 @@ export async function fixture() {
       res.writeHead(302, {Location:'http://localhost:' + server.address().port + '/'});
       return res.end();
     }
+    if (path === '/events') {
+      res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
+      res.write('data: ready\n\n');
+      return;
+    }
+    if (path === '/delayed') return setTimeout(()=>res.end('done'),260);
+    if (path === '/filtered') {
+      res.setHeader('Content-Type','text/html');
+      return res.end('<section id="grid" aria-busy="true"><table><tr><th>ID</th></tr>' +
+        '<tr hidden><td>Archive</td></tr><tr><td id="record">Loading</td></tr></table></section>' +
+        '<button id="more" hidden>Next</button><script>setTimeout(()=>{' +
+        'record.textContent="0001";grid.removeAttribute("aria-busy")},300)</script>');
+    }
     if (path === '/api') return res.end('ok');
     if (path === '/file') {
       res.setHeader('Content-Disposition', 'attachment; filename="file.txt"');

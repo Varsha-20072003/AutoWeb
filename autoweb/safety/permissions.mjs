@@ -1,4 +1,4 @@
-import { realpathSync, statSync, existsSync } from 'node:fs';
+import { lstatSync, realpathSync, statSync, existsSync } from 'node:fs';
 import { resolve, dirname, basename, join } from 'node:path';
 import { check } from '../engine/transport.mjs';
 
@@ -25,6 +25,7 @@ export class Policy {
     check(!this.strict || this.origins?.length,'Options','Strict mode requires explicit origins');
     this.dryRun = Boolean(options.dryRun);
     this.uploadDir = directory(options.uploadDir);
+    this.downloads = new Set();
     this.downloadDir = directory(options.downloadDir);
     this.artifactDir = directory(options.artifactDir);
     this.log = options.log || undefined;
@@ -54,6 +55,12 @@ export class Policy {
         'Approval', 'Named action requires approval for this origin');
     }
     return true;
+  }
+
+  downloadTarget(name) {
+    const path=this.file('download',name);
+    check(!lstatSync(path,{throwIfNoEntry:false}),'File','Choose an unused download name');
+    return path;
   }
 
   file(kind, name) {

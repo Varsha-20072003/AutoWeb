@@ -79,17 +79,24 @@ export class Machine {
 
   async target(step) {
     const primary=this.page.locator(step.css);
-    if (!step.fallbacks?.length || await primary.count()) return primary;
-    for (const css of step.fallbacks) {
-      const candidate=this.page.locator(css);
-      const n=await candidate.count();
-      check(n<=1,'Locator','Ambiguous alternative selector');
-      if (n===1) {
-        check(!writes.has(step.action),'Review','Review the fallback before performing a write');
-        return candidate;
+    if (!step.fallbacks?.length) return primary;
+    // Recheck the primary and alternatives together on lazy-loaded documents.
+    let chosen;
+    await this.page.until(async()=>{
+      if (await primary.count()) {chosen=primary; return true;}
+      for (const css of step.fallbacks) {
+        const candidate=this.page.locator(css);
+        const n=await candidate.count();
+        check(n<=1,'Locator','Ambiguous alternative selector');
+        if (n===1) {
+          check(!writes.has(step.action),'Review','Review the fallback before performing a write');
+          chosen=candidate;
+          return true;
+        }
       }
-    }
-    return primary;
+      return false;
+    },step.timeout);
+    return chosen;
   }
 
   async perform(step,i) {
@@ -143,7 +150,7 @@ export class Machine {
           if (as) this.values.set(as,result);
         } else if (action==='download') await this.page.download(locator,step.file,options);
         else if (action==='press') await locator.press(step.key,options);
-        else if (variable) await locator[action](String(this.value(variable)),options);
+        else if (variable) await locator[action](this.value(variable),options);
         else await locator[action](options);
       }
     }
@@ -158,7 +165,7 @@ export class Machine {
       for (const step of this.steps) {
         if (writes.has(step.action) && (this.strict || step.approval!=null))
           check(step.approval && Array.isArray(names) && names.includes(step.approval),'Approval','Missing workflow approval');
-        if (step.action==='download') this.browser.policy.file('download',step.file);
+        if (step.action==='download') this.browser.policy.downloadTarget(step.file);
       }
     }
     check(this.total++<this.maxSteps,'Limit','Step budget exhausted');

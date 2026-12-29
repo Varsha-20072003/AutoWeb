@@ -34,6 +34,25 @@ class BrowserTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(browser.run([1, 2], lambda tab, x, i: x * 2),
                              [{"ok": True, "value": 2}, {"ok": True, "value": 4}])
 
+    def test_collect_visible_rows_after_load(self):
+        with Browser(**self.opts) as browser:
+            page = browser.new_page()
+            page.goto(self.url + "/filtered")
+            self.assertEqual(page.table("table").collect(page.locator("#more")), [{"ID": "0001"}])
+
+    async def test_missing_input_leaves_field_unchanged(self):
+        async with AsyncBrowser(**self.opts) as browser:
+            page = await browser.new_page()
+            await page.goto(self.url)
+            field = page.label("Name")
+            await field.fill("Original")
+            for bad in [None, {"name": "A"}, ["A"]]:
+                with self.subTest(value=bad):
+                    with self.assertRaises(AutoWebError) as error:
+                        await field.fill(bad)
+                    self.assertEqual(error.exception.code, "Data")
+                    self.assertEqual(await field.value(), "Original")
+
     async def test_async(self):
         async with AsyncBrowser(**self.opts) as browser:
             p = await browser.new_page()

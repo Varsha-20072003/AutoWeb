@@ -11,13 +11,24 @@ function precise(_key,value) {
   return value;
 }
 
+function jsonValue(key,value) {
+  check(!['undefined','function','symbol','bigint'].includes(typeof value),
+    'Data','Expected a JSON value. Use null for an empty field');
+  if (value && typeof value==='object') {
+    check(Array.isArray(value) || [Object.prototype,null].includes(Object.getPrototypeOf(value)),
+      'Data','Expected a plain JSON object or array');
+  }
+  return precise(key,value);
+}
+
 async function sheet(path, options) {
   const { execFile } = await import('node:child_process');
   const { fileURLToPath } = await import('node:url');
   const script = fileURLToPath(new URL('./sheets.py',import.meta.url));
-  const input = JSON.stringify({path,...options},precise);
+  const input = JSON.stringify({path,...options},jsonValue);
+  const python = process.env.AUTOWEB_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
   return new Promise((resolve,reject) => {
-    const child = execFile(process.platform === 'win32' ? 'python' : 'python3', [script],
+    const child = execFile(python, [script],
       { windowsHide:true, maxBuffer:64*1024*1024 }, (error, output) => {
         if (error) return reject(error);
         try { resolve(output ? JSON.parse(output,precise) : undefined); } catch (e) { reject(e); }
@@ -116,7 +127,7 @@ export async function* readRows(path) {
 
 export async function readData(path,{sheet:name}={}) {
   check(name==null || /\.xlsx$/i.test(path),'Options','Only workbooks support named sheets');
-  if (/\.(xlsx|sqlite3?)$/i.test(path)) return sheet(path,{sheet:name});
+  if (/\.(xlsx|sqlite3?)$/i.test(path)) return sheet(path,{sheet:name ?? null});
   if (/\.(csv|jsonl)$/i.test(path)) {
     const rows=[];
     for await (const row of readRows(path)) rows.push(row);
@@ -147,7 +158,10 @@ export async function writeRows(path, rows, {columns,required,key,expectedRows,s
   check(expectedRows==null || Number.isSafeInteger(expectedRows) && expectedRows>=0,'Options','Invalid expected row count');
   const csv=/\.csv$/i.test(path), seen=new Set(), project=mapper(columns,required);
   const protect=s=>safeCsv && typeof s==='string' && /^\s*[=+\-@]/.test(s) ? "'"+s : s;
-  const line=values=>values.map(v=>'"'+String(precise(null,v) ?? '').replaceAll('"','""')+'"').join(',')+'\r\n';
+  const line=values=>values.map(v=>{
+    check(v===null || ['string','number','boolean'].includes(typeof v),'Data','Expected a scalar CSV field');
+    return '"'+String(precise(null,v) ?? '').replaceAll('"','""')+'"';
+  }).join(',')+'\r\n';
   return atomic(path,async file=>{
     let count=0,fields,buffer='';
     for await (const record of rows) {
@@ -169,7 +183,7 @@ export async function writeRows(path, rows, {columns,required,key,expectedRows,s
         }
         check(Object.keys(row).length===fields.length && fields.every(k=>Object.hasOwn(row,k)),'CSV','Column mismatch');
         buffer+=line(fields.map(k=>protect(row[k])));
-      } else buffer+=JSON.stringify(row,precise)+'\n';
+      } else buffer+=JSON.stringify(row,jsonValue)+'\n';
       count++;
       if (buffer.length>=65536) { await file.writeFile(buffer); buffer=''; }
     }
@@ -189,7 +203,7 @@ export async function writeData(path, data, options) {
     }
     return writeRows(path,expanded(),options);
   }
-  return atomic(path,file=>file.writeFile(JSON.stringify(data,precise,2)));
+  return atomic(path,file=>file.writeFile(JSON.stringify(data,jsonValue,2)));
 }
 
 export async function collect(table, { next, limit = 20, timeout, checkpoint,approval } = {}) {
@@ -199,8 +213,7 @@ export async function collect(table, { next, limit = 20, timeout, checkpoint,app
     const batch = await table.rows();
     rows.push(...batch);
     if (checkpoint) await writeData(checkpoint, rows);
-    if (i + 1 === limit || !next || !await next.count() || await next.attribute('disabled') !== null ||
-        await next.attribute('aria-disabled')==='true' || table.page.browser.policy.dryRun) break;
+    if (i + 1 === limit || !next || table.page.browser.policy.dryRun || !await next.read('canAdvance')) break;
     await next.click({approval});
     await table.page.until(async () => JSON.stringify(await table.rows()) !== JSON.stringify(batch), timeout);
   }

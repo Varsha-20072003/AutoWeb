@@ -34,7 +34,8 @@ function grid(selector, origin) {
   if (!candidates.length) return {wait:true};
   if (candidates.length !== 1) return {error:'Expected one visible table or grid. Supply a unique table selector'};
   const el = candidates[0];
-  const rows = el.rows ? [...el.rows] : [...el.querySelectorAll('[role=row]')];
+  if (el.closest('[aria-busy=true i]')) return {wait:true};
+  const rows = (el.rows ? [...el.rows] : [...el.querySelectorAll('[role=row]')]).filter(visible);
   const matrix = [];
   let depth = 0;
   for (let i=0; i<rows.length; i++) {
@@ -109,9 +110,8 @@ export async function harvest(page, {table, root, fields, next, scroll, key, lim
       } else records.set(token,row);
     }
     if (!next && !scroll) break;
-    const button = next && page.locator(next);
-    if (button && (!await button.count() || await button.attribute('disabled') !== null ||
-        await button.attribute('aria-disabled') === 'true')) break;
+    const button=next && page.locator(next);
+    if (button && !await button.read('canAdvance')) break;
     if (page.browser.policy.dryRun) { summary.stop='preview'; break; }
     if (i+1 === limit) { summary.stop='limit'; break; }
     const last = JSON.stringify(batch);

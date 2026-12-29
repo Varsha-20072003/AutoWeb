@@ -39,7 +39,7 @@ function satisfied(rule,origin) {
   if (rule.visible && matches(rule.visible).length!==1) return false;
   if (rule.enabled) {
     const nodes = matches(rule.enabled);
-    if (nodes.length!==1 || nodes[0].matches(':disabled,[aria-disabled=true]')) return false;
+    if (nodes.length!==1 || nodes[0].matches(':disabled') || nodes[0].closest('[aria-disabled=true i],[inert]')) return false;
   }
   for (const prop of ['checked','value']) {
     if (!rule[prop]) continue;
@@ -48,7 +48,7 @@ function satisfied(rule,origin) {
   }
   if (rule.table) {
     const nodes=matches(rule.table.css);
-    if (nodes.length!==1 || nodes[0].matches('[aria-busy=true]')) return false;
+    if (nodes.length!==1 || nodes[0].closest('[aria-busy=true i]')) return false;
     const rows=nodes[0].querySelectorAll('tr,[role=row]');
     if ([...rows].filter(r=>shown(r) && r.querySelector('td,[role=cell],[role=gridcell]')).length<rule.table.rows) return false;
   }

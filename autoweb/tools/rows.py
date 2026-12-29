@@ -1,9 +1,39 @@
 """Incremental, validated CSV and JSON Lines files."""
 import csv
 import json
+import math
 import os
 from pathlib import Path
 import tempfile
+
+
+def _record(pairs):
+    row = dict(pairs)
+    if len(row) != len(pairs):
+        raise ValueError("Duplicate JSON field")
+    return row
+
+
+def _number(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("Expected a finite JSON number")
+    return value
+
+
+def parse_json(text):
+    return json.loads(text, object_pairs_hook=_record, parse_float=_number, parse_constant=_number)
+
+
+def validate_json_keys(value):
+    if isinstance(value, dict):
+        if not all(isinstance(key, str) for key in value):
+            raise ValueError("JSON object keys must be strings")
+        value = value.values()
+    elif not isinstance(value, (tuple, list)):
+        return
+    for child in value:
+        validate_json_keys(child)
 
 
 def csv_cell(value):
@@ -41,7 +71,7 @@ def iter_data(path):
         else:
             for line in stream:
                 if line.strip():
-                    row = json.loads(line)
+                    row = parse_json(line)
                     if not isinstance(row, dict):
                         raise ValueError("Expected a JSON object per line")
                     yield row
@@ -92,8 +122,11 @@ def write_rows(path, rows, *, columns=None, required=(), key=None, expected_rows
                         writer.writerow(headers)
                     if row.keys() != set(names):
                         raise ValueError(f"Column mismatch at row {count}")
+                    if any(isinstance(v, (dict, list, tuple, set, frozenset)) for v in row.values()):
+                        raise ValueError(f"Expected scalar CSV fields at row {count}")
                     writer.writerow([cell(row[k]) for k in names])
                 else:
+                    validate_json_keys(row)
                     stream.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
             if expected_rows is not None and count != expected_rows:
                 raise ValueError(f"Expected {expected_rows} records, received {count}")
