@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoWeb smoke test</title>
+<style>
+  body { max-width: 34rem; margin: 12vh auto; padding: 1rem; font: 1.1rem system-ui; color: #173645; }
+  input, button { font: inherit; padding: .5rem; }
+  button { background: #15564f; color: white; border: 0; border-radius: .4rem; }
+  output { font-weight: bold; }
+</style>
+<h1>AutoWeb</h1>
+<p>Fill a field, click a button, then read the delayed greeting.</p>
+<label>Name <input id="name"></label>
+<button id="submit">Greet</button>
+<div id="response"></div>
+<p>Smoke test · <output>Running…</output></p>
+<script src="autoweb.js"></script>
+<script>
+  const output = document.querySelector("output");
+  const field = document.querySelector("#name");
+  let nameFromInput = "";
+  field.oninput = () => { nameFromInput = field.value; };
+  document.querySelector("#submit").onclick = () => {
+    const greeting = document.createElement("p");
+    greeting.id = "result";
+    greeting.textContent = `Hello, ${nameFromInput}!`;
+    setTimeout(() => document.querySelector("#response").replaceChildren(greeting), 150);
+  };
+
+  async function check() {
+    const [message] = await AutoWeb.run([
+      { action: "fill", selector: "#name", value: "Ada" },
+      { action: "click", selector: "#submit" },
+      { action: "text", selector: "#result" }
+    ]);
+    if (message !== "Hello, Ada!") throw new Error("Unexpected greeting");
+    output.value = "PASS";
+  }
+  check().catch(error => { output.value = "FAIL — " + error.message; });
+</script>
+</html>
