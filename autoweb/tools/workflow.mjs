@@ -1,9 +1,11 @@
+import {compile,generatePlan} from './plan.mjs';
 import { check } from '../engine/transport.mjs';
 import { originOf } from '../safety/permissions.mjs';
 
 const methods = new Set(['fill','click','check','uncheck','select','wait','text']);
 
 export function validate(flow) {
+  if (flow?.version===2) { compile(flow); return flow; }
   check(flow?.version === 1 && typeof flow.url === 'string' && Array.isArray(flow.steps) &&
     flow.steps.length <= 1000, 'Workflow','Expected a version 1 workflow with at most 1000 steps');
   originOf(flow.url);
@@ -30,6 +32,7 @@ export function generate(flow, language='python', browser='edge') {
   validate(flow);
   check(['python','javascript'].includes(language) && ['edge','chrome','chromium'].includes(browser),
     'Options','Choose python or javascript, and an installed browser');
+  if (flow.version===2) return generatePlan(flow,language,browser);
   const python = language === 'python';
   const q = JSON.stringify;
   const url = q(flow.url), origin = q(originOf(flow.url));

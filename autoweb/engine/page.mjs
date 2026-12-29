@@ -2,9 +2,12 @@ import { writeFile, copyFile, unlink, constants } from 'node:fs/promises';
 import { guard, operation, pause, dispatched, cleanup, dispatchState } from './operation.mjs';
 import { check, AutoWebError } from './transport.mjs';
 import { waitUntil } from './waits.mjs';
+import { inspect } from './dom.mjs';
 import { Scope } from './locator.mjs';
 
 export class Page extends Scope {
+  #world;
+  #trace;
   #stop = new AbortController();
   #waiters = new Set();
   #loaded = new Set();
@@ -24,13 +27,13 @@ export class Page extends Scope {
   }
 
   async init() {
-    await this.send('Page.enable');
-    await this.send('Page.setLifecycleEventsEnabled', { enabled: true });
-    await this.send('Network.enable');
-    if (this.browser.policy.origins) {
-      await this.send('Fetch.enable', { patterns: [{ resourceType: 'Document', requestStage: 'Request' }] });
-    }
-    this.frameId = (await this.frameInfo()).id;
+    const [frame]=await Promise.all([
+      this.frameInfo(),
+      this.send('Page.enable').then(()=>this.send('Page.setLifecycleEventsEnabled',{enabled:true})),
+      this.send('Network.enable'),
+      this.browser.policy.origins && this.send('Fetch.enable',{patterns:[{resourceType:'Document',requestStage:'Request'}]})
+    ]);
+    this.frameId=frame.id;
   }
 
   dispose() {
@@ -41,7 +44,7 @@ export class Page extends Scope {
   async close() {
     if (!this.signal.aborted) {
       this.dispose();
-      await this.browser.transport.send('Target.closeTarget', { targetId: this.id });
+      await this.browser.closeTab(this.id);
     }
   }
 
@@ -63,13 +66,26 @@ export class Page extends Scope {
   waitFor(selector, options) { return this.locator(selector).wait(options); }
 
   async evaluate(fn, args = [], handle = false, timeout = this.browser.timeout) {
-    const { executionContextId } = await this.send('Page.createIsolatedWorld', {
+    // Cache only the isolated context and inspector code, never an element or match.
+    const world = this.#world ??= this.send('Page.createIsolatedWorld', {
       frameId: this.frameId, worldName: 'AutoWeb'
     });
-    const { result, exceptionDetails } = await this.send('Runtime.evaluate', {
-      expression: '(' + fn.toString() + ')(...' + JSON.stringify(args) + ')',
-      returnByValue: !handle, awaitPromise: true, contextId: executionContextId, timeout
-    }, timeout + 500);
+    let response;
+    try {
+      const context=await world;
+      check(this.#world===world,'Protocol','Execution context changed during navigation');
+      const source = fn!==inspect ? '('+fn.toString()+')' : context.installed ?
+        'globalThis.__awInspect' : '(globalThis.__awInspect = '+inspect.toString()+')';
+      response=await this.send('Runtime.evaluate', {
+        expression: source+'(...'+JSON.stringify(args)+')',
+        returnByValue: !handle, awaitPromise: true, contextId: context.executionContextId, timeout
+      }, timeout + 500);
+      if (fn===inspect && !response.exceptionDetails) context.installed=true;
+    } catch (e) {
+      if (this.#world===world) this.#world=undefined;
+      throw e;
+    }
+    const {result,exceptionDetails}=response;
     check(!exceptionDetails, 'Page', 'Page operation failed. Check the selector and current document');
     return handle ? result : result.value;
   }
@@ -119,6 +135,18 @@ export class Page extends Scope {
   }
 
   async key(key) {
+    const shortcut={'Control+a':['Control',2,17,'a'],'Control+Enter':['Control',2,17,'Enter'],'Shift+Tab':['Shift',8,16,'Tab']};
+    if (Object.hasOwn(shortcut,key)) {
+      const [modifier,modifiers,vk,main]=shortcut[key];
+      const outer={key:modifier,windowsVirtualKeyCode:vk};
+      const inner={key:main,windowsVirtualKeyCode:main==='Tab'?9:main==='Enter'?13:65,modifiers};
+      await this.send('Input.dispatchKeyEvent',{type:'keyDown',...outer,modifiers});
+      try {
+        await this.send('Input.dispatchKeyEvent',{type:'keyDown',...inner});
+        await cleanup(()=>this.send('Input.dispatchKeyEvent',{type:'keyUp',...inner}));
+      } finally { await cleanup(()=>this.send('Input.dispatchKeyEvent',{type:'keyUp',...outer})); }
+      return;
+    }
     const keys = { Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37,
       ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46, Home: 36, End: 35 };
     check(Object.hasOwn(keys, key) || key.length === 1, 'Key', 'Unsupported key');
@@ -133,6 +161,13 @@ export class Page extends Scope {
     this.#dialog = { accept: accept && !this.browser.policy.dryRun, promptText };
   }
 
+  inspectNetwork(limit=200) {
+    check(Number.isInteger(limit) && limit>=0 && limit<=1000,'Options','Choose a network history limit of 0–1000');
+    this.#trace=limit ? {limit,items:[],ids:new Map()} : undefined;
+  }
+
+  networkHistory() { return this.#trace?.items.slice() ?? []; }
+
   event(method, p) {
     if (method === 'Runtime.bindingCalled') this.recorder?.receive(p);
     const emit = data => { for (const fn of this.#waiters) fn(data,p.requestId); };
@@ -146,7 +181,13 @@ export class Page extends Scope {
       }
     }
     if (method === 'Inspector.targetCrashed') this.dispose();
-    if (method === 'Page.frameNavigated' && !p.frame.parentId) this.frameId = p.frame.id;
+    if (method === 'Page.frameNavigated' && !p.frame.parentId) {
+      this.frameId = p.frame.id;
+      this.#world = undefined;
+      this.recorder?.navigation?.(p.frame.url);
+    }
+    if (method==='Runtime.executionContextsCleared') this.#world=undefined;
+    if (method==='Page.navigatedWithinDocument' && p.frameId===this.frameId) this.recorder?.navigation?.(p.url);
     if (method === 'Page.lifecycleEvent' && p.name === 'load') {
       this.#loaded.add(p.loaderId);
       if (this.#loaded.size > 200) this.#loaded.delete(this.#loaded.values().next().value);
@@ -166,6 +207,22 @@ export class Page extends Scope {
     }
     if (method === 'Network.responseReceived' || method === 'Network.loadingFailed') {
       const req = this.#requests.get(p.requestId);
+      if (req && this.#trace) {
+        const {items,ids,limit}=this.#trace;
+        let endpoint='external';
+        try {
+          const url=new URL(req.url);
+          if (this.browser.policy.verify(url.href)) {
+            const key=url.origin+url.pathname;
+            if (!ids.has(key) && ids.size<limit) ids.set(key,'route-'+(ids.size+1));
+            endpoint=ids.get(key) ?? 'other';
+          }
+        } catch {}
+        const status=p.response?.status ?? 0;
+        items.push({endpoint,method:/^(GET|HEAD|POST|PUT|PATCH|OPTIONS|DELETE)$/.test(req.method)?req.method:'OTHER',
+          status,ms:Math.max(0,Math.round((p.timestamp-req.start)*1000)),failed:!status || status>=400});
+        if (items.length>limit) items.shift();
+      }
       if (req) emit({ kind: 'response', method: req.method, url: p.response?.url ?? req.url,
         status: p.response?.status ?? 0, ms: Math.round((p.timestamp - req.start) * 1000) });
     }
@@ -295,9 +352,9 @@ export class Page extends Scope {
     return harvest(this, options);
   }
 
-  async record() {
+  async record(options) {
     const { Recorder } = await import('../tools/recorder.mjs');
-    return Recorder.start(this);
+    return Recorder.start(this,options);
   }
 
   async pick(timeout = 60000) {

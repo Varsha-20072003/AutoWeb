@@ -137,8 +137,35 @@ export interface WorkflowStep {
   approval?: string;
   expect?: string;
 }
-export interface Workflow { version: 1; url: string; strict?: boolean; skipped?: number; steps: WorkflowStep[] }
+export interface PlanStep {
+  action: WorkflowStep['action'] | 'assert' | 'press' | 'download' | 'set' | 'emit' | 'call' | 'if' | 'else'
+    | 'each' | 'end' | 'try' | 'catch' | 'navigate' | 'tab' | 'switch';
+  id?: string; css?: string; variable?: string; as?: string; value?: string|number|boolean;
+  approval?: string; expect?: string; condition?: Condition; fallbacks?: string[]; timeout?: number;
+  key?: string; file?: string; url?: string; tab?: string; block?: string; equals?: string|number|boolean;
+  fields?: Record<string,string>;
+}
+export interface WorkflowV1 { version: 1; url: string; strict?: boolean; skipped?: number; steps: WorkflowStep[] }
+export interface WorkflowV2 { version: 2; url: string; strict?: boolean; skipped?: number; steps: PlanStep[]; blocks?: Record<string,PlanStep[]> }
+export type Workflow = WorkflowV1 | WorkflowV2;
+export interface RunOptions {
+  inputs?: Record<string,string|number|boolean>; rows?: Row[]; network?: boolean; maxSteps?: number;
+  maxTabs?: number; timeout?: number; signal?: AbortSignal;
+}
+export interface RequestMetric {endpoint:string; method:string; status:number; ms:number; failed:boolean}
+export interface RunStats {
+  total:number; failed:number; ms:number; network:RequestMetric[];
+  timeline: {step:number; action:string; ms:number; status:'ok'|'failed'|'caught'}[];
+}
+export interface WorkflowResult extends RunStats {rows:Row[]}
+export function migrate(flow:Workflow): WorkflowV2;
+export function renderReport(stats:RunStats & {status?:string}): Promise<string>;
+export function prepareRows(rows:Row[],options?: Omit<RowOptions,'safeCsv'> & {
+  where?: {column:string; equals:unknown}; transform?: Record<string,'trim'|'lower'|'upper'|'number'>;
+  join?: {rows:Row[]; on:string; right?:string; fields:Record<string,string>; required?:boolean}
+}): Row[];
 export interface Recorder {
+  switchTo(page:Page): Promise<void>;
   pause(): Promise<void>;
   resume(): Promise<void>;
   stop(): Promise<Workflow>;
@@ -161,7 +188,8 @@ export interface BatchOptions extends JobOptions {
   checkpoint: string; key: string; revision?: string; readOnly?: boolean;
 }
 export interface Browser {
-  record(page?: Page): Promise<Recorder>;
+  runWorkflow(flow:Workflow, options?:RunOptions): Promise<WorkflowResult>;
+  record(page?: Page, options?: {extended?:boolean}): Promise<Recorder>;
   batch<T,R>(items: T[], job: (page: Page, item: T, index: number, signal: AbortSignal) => Promise<R>,
     options: BatchOptions): Promise<(Outcome<R> & {resumed?: boolean; previous?: string})[]>;
 }
@@ -170,7 +198,9 @@ export interface Scope {
   find(description: string): Locator;
 }
 export interface Page {
-  record(): Promise<Recorder>;
+  inspectNetwork(limit?:number): void;
+  networkHistory(): RequestMetric[];
+  record(options?:{extended?:boolean}): Promise<Recorder>;
   extract(fields: Fields): Promise<Record<string,unknown>>;
   extract(fields: Fields, options: {root: string}): Promise<Record<string,unknown>[]>;
   harvest(options: Harvest & {report:true}): Promise<HarvestReport>;

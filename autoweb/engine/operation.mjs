@@ -30,7 +30,7 @@ export async function pause(ms, signal) {
   guard();
 }
 
-export async function operation({signal,timeout}, fn) {
+export async function operation({signal,timeout,independent=false}, fn) {
   const parent = active.getStore();
   const deadline = new AbortController();
   let until = parent?.until ?? Infinity;
@@ -41,7 +41,7 @@ export async function operation({signal,timeout}, fn) {
     timer = setTimeout(()=>deadline.abort(new AutoWebError('Timeout','Operation timed out')), timeout);
   }
   const combined = AbortSignal.any([parent?.signal,signal,deadline.signal].filter(Boolean));
-  const state = parent?.state ?? {sent:false};
+  const state = independent ? {sent:false} : parent?.state ?? {sent:false};
   try {
     return await active.run({signal:combined,until,state},async()=>{
       guard();
@@ -50,7 +50,10 @@ export async function operation({signal,timeout}, fn) {
       return result;
     });
   } catch (error) {
-    if (error instanceof AutoWebError) error.outcome = state.sent ? 'unknown' : 'prevented';
+    if (error instanceof AutoWebError && !error.outcome) error.outcome = state.sent ? 'unknown' : 'prevented';
     throw error;
-  } finally { clearTimeout(timer); }
+  } finally {
+    if (parent && state.sent) parent.state.sent=true;
+    clearTimeout(timer);
+  }
 }

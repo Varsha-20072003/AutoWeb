@@ -1,6 +1,6 @@
 # AutoWeb API guide
 
-See the [2.5 guide](v25.md) for verification, permissions, recovery and streaming. See [the v2 guide](v2.md) for smart locators, recording, Studio, resumable batches and extraction.
+See the [3.0 guide](v3.md) for the workflow engine, projects, Studio builder, network metrics and reports. See the [2.5 guide](v25.md) for verification, permissions, recovery and streaming. See [the v2 guide](v2.md) for smart locators, recording, Studio, resumable batches and extraction.
 
 ## Sessions
 

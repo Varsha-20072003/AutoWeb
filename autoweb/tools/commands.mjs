@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile, stat } from 'node:fs/promises';
 import { once } from 'node:events';
 import { Browser } from '../engine/browser.mjs';
 import { check } from '../engine/transport.mjs';
@@ -20,7 +20,15 @@ export async function recordCommand(name, url, prefix='recording') {
     for await (const line of input) {
       const cmd = line.trim();
       if (cmd === 'cancel') break;
-      if (cmd === 'start' && !recorder) recorder = await page.record();
+      if (cmd === 'start' && !recorder) recorder = await page.record({extended:true});
+      else if (recorder && cmd==='tabs') {
+        const tabs=await browser.pages();
+        for (const [i,tab] of tabs.entries()) {
+          const url=new URL(await tab.url());
+          if (url.origin===origin) console.log(i+1,url.origin+url.pathname);
+        }
+      } else if (recorder && /^tab [0-9]+$/.test(cmd))
+        await recorder.switchTo((await browser.pages())[Number(cmd.slice(4))-1]);
       else if (recorder && cmd === 'pause') await recorder.pause();
       else if (recorder && cmd === 'resume') await recorder.resume();
       else if (recorder && cmd === 'save') {
@@ -33,7 +41,7 @@ export async function recordCommand(name, url, prefix='recording') {
         console.log('Saved',flow.steps.length,'steps to',prefix+' (.json, .py, .mjs). Review before replay.');
         break;
       }
-      console.log('Commands: start, pause, resume, save, cancel');
+      console.log('Commands: start, pause, resume, tabs, tab N, save, cancel');
     }
   } finally { input.close(); await browser.close(); }
 }
@@ -43,13 +51,16 @@ export async function studioCommand(name, path, flags) {
   const example = path ? null : await demo();
   let browser, app;
   try {
-    const flow = validate(example ? example.flow : JSON.parse(await readFile(path,'utf8')));
+    const project=path && (await stat(path)).isDirectory() ?
+      await (await import('./project.mjs')).loadProject(path) : null;
+    const flow = validate(example?.flow ?? project?.flow ?? JSON.parse(await readFile(path,'utf8')));
     const origin = originOf(flow.url);
     check(flags.every(f=>['--screenshots','--headless','--strict'].includes(f)),'Options','Unknown Studio flag');
-    browser = await Browser.launch({browser:name, origins:[origin],strict:flow.strict || flags.includes('--strict'),
+    browser = await Browser.launch({browser:name, origins:[origin],dryRun:!!project?.checkpoint,strict:flow.strict || flags.includes('--strict'),
       approvals:{[origin]:(process.env.AW_APPROVALS || '').split(',')},headless:flags.includes('--headless'),
-      profile:example ? null : 'default'});
-    app = await studio(browser,flow,{screenshots:flags.includes('--screenshots')});
+      downloadDir:project?.downloadDir,profile:example ? null : 'default'});
+    app = await studio(browser,flow,{screenshots:flags.includes('--screenshots'),
+      rows:project?.rows,checkpoint:project?.checkpoint});
     if (example) await app.session.command({command:'set',name:'product',value:'Desk lamp'});
     console.log('Open this private Studio URL in a separate local browser. Ctrl+C ends the session.');
     console.log(app.url);

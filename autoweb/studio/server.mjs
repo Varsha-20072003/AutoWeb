@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { Session } from './session.mjs';
 
-const assets = new Map([['/',['index.html','text/html']],['/studio.css',['studio.css','text/css']],
+const assets = new Map([['/builder.js',['builder.js','text/javascript']],['/',['index.html','text/html']],['/studio.css',['studio.css','text/css']],
   ['/studio.js',['studio.js','text/javascript']]]);
 
 async function listen(handler) {
@@ -61,8 +61,15 @@ export async function studio(browser, flow, options) {
         return res.end(await readFile(new URL(file,import.meta.url)));
       }
       if (!token || req.headers.authorization !== 'Bearer '+token) return end(403,{});
+      if (req.method==='GET' && req.url==='/report') {
+        const {report}=await import('../tools/report.mjs');
+        return end(200,{html:report({...session.stats(),status:session.status})});
+      }
       if (req.method==='GET' && req.url === '/workflow') return end(200,session.exportFlow());
-      if (req.method==='GET' && req.url === '/state') return end(200,session.state());
+      if (req.method==='GET' && req.url === '/state') {
+        if (req.headers['x-autoweb-revision']===String(session.revision)) return end(200,{revision:session.revision});
+        return end(200,session.state());
+      }
       if (req.method==='GET' && req.url.startsWith('/image/'))
         return end(200,{data:session.images.get(Number(req.url.slice(7)))});
       if (req.method !== 'POST' || req.url !== '/command' || req.headers['content-type'] !== 'application/json') return end(404,{});
@@ -70,9 +77,10 @@ export async function studio(browser, flow, options) {
       let body = '';
       for await (const part of req) {
         body += part;
-        if (body.length > 16384) return end(413,{});
+        if (body.length > 512*1024) return end(413,{});
       }
       lastCommand=Date.now();
+      if (!token) return end(403,{});
       const action=JSON.parse(body);
       await session.command(action);
       if (action.command==='stop') token=null;

@@ -101,10 +101,22 @@ class AsyncPage(Scope[AsyncLocator], _Calls):
                                             columns=columns, required=required, expectedRows=expected_rows,
                                             report=report, validate=validate, approval=approval))
 
-    async def record(self):
+    async def inspect_network(self, limit=200):
+        return await self._call("inspectNetwork", limit)
+
+    async def network_history(self):
+        return await self._call("networkHistory")
+
+    async def record(self, *, extended=False):
         """Start a visible recording on this tab. Field values are always placeholders."""
-        await self._call("record")
+        await self._call("record", dict(extended=extended))
         return self
+
+    async def switch_recording(self, page):
+        if self._bridge is not page._bridge:
+            raise ValueError("Choose a tab in this browser")
+        await self._call("switchRecording", page.id)
+        return page
 
     async def pause(self):
         await self._call("pause")
@@ -271,14 +283,20 @@ class AsyncBrowser:
                     running.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def record(self, page=None):
+    async def run_workflow(self, flow, *, inputs=None, rows=None, max_steps=10000, max_tabs=5,
+                           network=False, timeout=300000):
+        """Run a validated workflow in dedicated tabs. Only emitted data is returned."""
+        return await self._call("runWorkflow", flow, dict(inputs=inputs or {}, rows=rows or [],
+                           maxSteps=max_steps, maxTabs=max_tabs, network=network, timeout=timeout))
+
+    async def record(self, page=None, *, extended=False):
         """Pass the page to record explicitly when multiple tabs are open."""
         if page is None:
             pages = await self.pages()
             if len(pages) != 1:
                 raise AutoWebError("Recording", "Specify which page to record")
             page = pages[0]
-        return await page.record()
+        return await page.record(extended=extended)
 
     async def batch(self, items, job, *, checkpoint, key, revision="1", read_only=False, **options):
         """Resume an ordered, JSON-serializable batch. Ambiguous writes need review."""

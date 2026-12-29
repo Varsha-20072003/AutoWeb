@@ -1,8 +1,18 @@
-# AutoWeb 2.5.0
+# AutoWeb 3.0.0
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
-## New in 2.5
+## New in 3.0
+
+- Build and reorder steps in Studio. Use conditions, loops, named blocks, variables and error handling for reads.
+- Run one workflow from JavaScript, Python or Studio. Record selected tabs, navigation, shortcuts and download links.
+- Prepare spreadsheet data with filters, conversions and indexed joins. Investigate interrupted records in Batch recovery.
+- Organize files in projects, inspect redacted network timings and export local HTML reports.
+- On Windows, optionally protect fill inputs with DPAPI and export a daily Task Scheduler definition for review.
+
+See the [3.0 walkthrough](docs/v3.md) for examples, measurements and limitations. For a small script, import Browser from `./autoweb/core.mjs`. Workflow execution and Studio stay unloaded until used. The v2.5 APIs and version 1 workflows remain supported.
+
+## Safety and data features
 
 - Cancel pending actions in Python and JavaScript. Verify form values and wait for a fresh confirmation after a click.
 - Require named approvals with strict mode. Review omitted interactions and choose selector repairs in Studio.
@@ -13,7 +23,7 @@ Read the [2.5 guide](docs/v25.md) before upgrading. **Review any existing v2.0 c
 
 ## Core features
 
-- Record a single tab into editable JSON, Python and JavaScript. Entered values become variables.
+- Record selected controls into editable JSON, Python and JavaScript. Entered values become variables.
 - Locate named controls with `page.find("Employee ID")` and review ranked alternatives with `page.suggest("Employee")`.
 - Resume batches by record ID, with explicit review of uncertain writes.
 - Debug workflows in a local Studio with breakpoints, a timeline and optional screenshots.
@@ -41,7 +51,7 @@ Use `doctor chrome` for Google Chrome. The probe launches a temporary headless p
 
 ## Try Studio
 
-From the project root run `python -m autoweb studio edge`. Open the private address printed in the terminal in a separate browser window. Select step number 04 to add a breakpoint and choose Run. Step advances one action at a time. Ctrl+C closes Studio and its target browser.
+From the project root run `python -m autoweb studio edge`. Open the private address printed in the terminal in a separate browser window. Choose Build to edit the sample before running. Select step number 04 to add a breakpoint and choose Run. Step advances one action at a time. Ctrl+C closes Studio and its target browser.
 
 ## Try the local example
 
@@ -91,8 +101,9 @@ See the [API guide](docs/api.md) for authentication, waits, permissions, file ha
 Run from the root. Browser tests start local HTTP fixtures and use temporary profiles. Set AUTOWEB_BROWSER to edge, chrome or chromium to choose the installed browser. Defaults are Edge on Windows and Chromium elsewhere.
 
 ```powershell
-node --test tests/browser.test.mjs tests/studio.test.mjs tests/v2.test.mjs tests/maintenance.test.mjs tests/v25.test.mjs
-python -m unittest discover -s tests -v
+python tools/validate.py edge chrome
 ```
+
+Use `python tools/validate.py chromium` on Linux or pass one installed browser name. Run `node tools/benchmark.mjs` to measure your machine.
 
 The original in-page demo is retained in tests/site as a regression fixture. It is independent of the automation engine.

@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline';
-import { Browser, collect, recovery } from '../index.mjs';
+import { Browser } from './browser.mjs';
 import { Locator } from './locator.mjs';
 import { check } from './transport.mjs';
 
@@ -8,7 +8,7 @@ const running = new Map();
 let browser, journal;
 const tabs = new Map();
 const pageMethods = new Set(['goto','title','url','back','forward','reload','waitFor','waitForUrl','waitForRequest',
-  'waitForResponse','pick','screenshot','dialog','activate','close','download','scrollBy','suggest','extract','harvest','waitUntil']);
+  'waitForResponse','pick','screenshot','dialog','activate','close','download','scrollBy','suggest','extract','harvest','waitUntil','networkHistory','inspectNetwork']);
 const locatorMethods = new Set(['click','doubleClick','rightClick','fill','clear','type','press','check','uncheck',
   'select','hover','scroll','dragTo','upload','screenshot','count','wait','html','attribute','text','value','checked','rows']);
 function remember(page) {
@@ -19,7 +19,11 @@ function remember(page) {
   return page.id;
 }
 async function dispatch({ method, args = [], pageId, spec }) {
-  if (method === 'recovery') return recovery(...args);
+  if (method === 'recovery') return (await import('../tools/checkpoint.mjs')).recovery(...args);
+  if (['prepareRows','migrate','renderReport'].includes(method)) {
+    const api=await import('../index.mjs');
+    return api[method](...args);
+  }
   if (method === 'generate') {
     const {generate} = await import('../tools/workflow.mjs');
     return generate(...args);
@@ -29,6 +33,7 @@ async function dispatch({ method, args = [], pageId, spec }) {
     browser = await Browser.launch(args[0]);
     return;
   }
+  if (method === 'runWorkflow') return browser.runWorkflow(...args);
   if (method === 'journalOpen') {
     const { Journal } = await import('../tools/checkpoint.mjs');
     check(!journal, 'Checkpoint', 'One batch at a time per session');
@@ -50,7 +55,8 @@ async function dispatch({ method, args = [], pageId, spec }) {
   if (method === 'pages') return (await browser.pages()).map(remember);
   const page = tabs.get(pageId);
   check(page, 'Page', 'Unknown page');
-  if (method === 'record') { await page.record(); return; }
+  if (method === 'record') { await page.record(...args); return; }
+  if (method==='switchRecording') return page.recorder.switchTo(tabs.get(args[0]));
   if (['pause','resume','stop'].includes(method)) {
     check(page.recorder, 'Recording','Start a recording first');
     return page.recorder[method]();
@@ -59,7 +65,7 @@ async function dispatch({ method, args = [], pageId, spec }) {
   if (spec) {
     if (method === 'collect') {
       if (args[0].next) args[0].next = locator(args[0].next);
-      return collect(locator(spec), args[0]);
+      return (await import('../tools/data.mjs')).collect(locator(spec), args[0]);
     }
     check(locatorMethods.has(method), 'Method', 'Unknown locator command');
     if (method === 'dragTo') args[0] = locator(args[0]);

@@ -102,10 +102,22 @@ class Page(Scope[Locator], _Calls):
                                             columns=columns, required=required, expectedRows=expected_rows,
                                             report=report, validate=validate, approval=approval))
 
-    def record(self):
+    def inspect_network(self, limit=200):
+        return self._call("inspectNetwork", limit)
+
+    def network_history(self):
+        return self._call("networkHistory")
+
+    def record(self, *, extended=False):
         """Start a visible recording on this tab. Field values are always placeholders."""
-        self._call("record")
+        self._call("record", dict(extended=extended))
         return self
+
+    def switch_recording(self, page):
+        if self._bridge is not page._bridge:
+            raise ValueError("Choose a tab in this browser")
+        self._call("switchRecording", page.id)
+        return page
 
     def pause(self):
         self._call("pause")
@@ -264,14 +276,20 @@ class Browser:
                 results.append(pool.submit(task, index, item))
             return [r.result() for r in results]
 
-    def record(self, page=None):
+    def run_workflow(self, flow, *, inputs=None, rows=None, max_steps=10000, max_tabs=5,
+                           network=False, timeout=300000):
+        """Run a validated workflow in dedicated tabs. Only emitted data is returned."""
+        return self._call("runWorkflow", flow, dict(inputs=inputs or {}, rows=rows or [],
+                           maxSteps=max_steps, maxTabs=max_tabs, network=network, timeout=timeout))
+
+    def record(self, page=None, *, extended=False):
         """Pass the page to record explicitly when multiple tabs are open."""
         if page is None:
             pages = self.pages()
             if len(pages) != 1:
                 raise AutoWebError("Recording", "Specify which page to record")
             page = pages[0]
-        return page.record()
+        return page.record(extended=extended)
 
     def batch(self, items, job, *, checkpoint, key, revision="1", read_only=False, **options):
         """Resume an ordered, JSON-serializable batch. Ambiguous writes need review."""

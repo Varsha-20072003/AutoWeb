@@ -46,7 +46,7 @@ export class Locator {
         last = null;
         reason = result.wait;
       }
-      await pause(50, this.page.signal);
+      await pause(last ? 24 : 50, this.page.signal);
     } while (Date.now() < end);
     throw new AutoWebError('Timeout', this.spec.kind + ' locator timed out: ' + reason);
   }

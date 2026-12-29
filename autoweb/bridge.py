@@ -61,7 +61,7 @@ class Bridge:
                     future.set_exception(AutoWebError("Disconnected", "Node engine exited"))
 
     def send(self, method, args=(), page_id=None, spec=None):
-        if method in ("journalOpen", "journalFinish", "recovery"):
+        if method in ("journalOpen", "journalFinish", "recovery", "runWorkflow", "prepareRows"):
             _validate_numbers(args)
         with self.lock:
             if self.closed:

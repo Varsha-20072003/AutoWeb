@@ -35,6 +35,8 @@ export class Browser {
   #stop = new AbortController();
   #pages = new Map();
   #sessions = new Map();
+  #closing = new Set();
+  #attaching = new Map();
 
   static async launch(options = {}) {
     const browser = new Browser(options);
@@ -132,7 +134,24 @@ export class Browser {
     check(!this.signal.aborted, 'Cancelled', 'Browser stopped or disconnected');
   }
 
+  async closeTab(id) {
+    this.#closing.add(id);
+    if (this.#closing.size>128) this.#closing.delete(this.#closing.values().next().value);
+    try { await this.transport.send('Target.closeTarget',{targetId:id}); }
+    catch (error) { this.#closing.delete(id); throw error; }
+  }
+
   async #attach(info) {
+    const id=info.targetId;
+    if (this.#attaching.has(id)) return this.#attaching.get(id);
+    if (this.#pages.has(id)) return this.#pages.get(id);
+    const pending=this.#connectTab(info);
+    this.#attaching.set(id,pending);
+    try {return await pending;}
+    finally {this.#attaching.delete(id);}
+  }
+
+  async #connectTab(info) {
     if (this.#pages.has(info.targetId)) return this.#pages.get(info.targetId);
     const { sessionId } = await this.transport.send('Target.attachToTarget', { targetId: info.targetId, flatten: true });
     this.check();
@@ -150,8 +169,16 @@ export class Browser {
   async pages() {
     this.check();
     const { targetInfos } = await this.transport.send('Target.getTargets');
-    return Promise.all(targetInfos.filter(t => t.type === 'page' && !t.url.startsWith('devtools:'))
-      .map(t => this.#attach(t)));
+    const targets=targetInfos.filter(t=>t.type==='page' && !t.url.startsWith('devtools:') && !this.#closing.has(t.targetId));
+    const pages=await Promise.all(targets.map(async t=>{
+      try {return await this.#attach(t);}
+      catch (e) {
+        // A user may close a tab between the list and attach commands.
+        if (e.code==='Protocol' && /No target with given id|No session with given id|Target closed/i.test(e.message)) return;
+        throw e;
+      }
+    }));
+    return pages.filter(p=>p && !p.signal.aborted && !this.#closing.has(p.id));
   }
 
   async newPage({ newWindow = false } = {}) {
@@ -160,19 +187,24 @@ export class Browser {
     return this.#attach({ targetId, url: 'about:blank' });
   }
 
+  async runWorkflow(flow,options) {
+    const {runWorkflow}=await import('./workflow.mjs');
+    return runWorkflow(this,flow,options);
+  }
+
   async batch(items, task, options) {
     const { batch } = await import('../tools/checkpoint.mjs');
     return batch(this, items, task, options);
   }
 
-  async record(page) {
+  async record(page,options) {
     if (!page) {
       const pages = await this.pages();
       check(pages.length === 1, 'Recording', 'Specify which page to record');
       page = pages[0];
     }
     check(page.browser === this, 'Recording', 'Choose a page in this browser');
-    return page.record();
+    return page.record(options);
   }
 
   run(items, task, options) { return runJobs(this, items, task, options); }

@@ -8,6 +8,11 @@ from pathlib import Path
 from .tools.rows import iter_data, write_rows
 
 
+def write_workbook(path, sheets):
+    from .tools.sheets import write_workbook as write
+    return write(path, sheets)
+
+
 def read_data(path, *, sheet=None):
     path = Path(path)
     ext = path.suffix.lower()
@@ -22,14 +27,32 @@ def read_data(path, *, sheet=None):
         return json.load(stream)
 
 
-def recovery(checkpoint, decision=None):
-    """Inspect or reconcile an inactive batch without launching a browser."""
+def _local(method, *args):
     from .bridge import Bridge
     engine = Bridge()
     try:
-        return engine.send("recovery", [str(checkpoint), decision]).result()
+        return engine.send(method, args).result()
     finally:
         engine.stop()
+
+
+def recovery(checkpoint, decision=None):
+    """Inspect or reconcile an inactive batch without launching a browser."""
+    return _local("recovery", str(checkpoint), decision)
+
+
+def migrate(flow):
+    return _local("migrate", flow)
+
+
+def render_report(stats):
+    return _local("renderReport", stats)
+
+
+def prepare_rows(rows, *, join=None, where=None, transform=None, columns=None,
+                 required=(), key=None, expected_rows=None):
+    return _local("prepareRows", list(rows), dict(join=join, where=where, transform=transform or {},
+                  columns=columns, required=required, key=key, expectedRows=expected_rows))
 
 
 def write_data(path, data, *, safe_csv=False):

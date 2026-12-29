@@ -11,16 +11,19 @@ function node(tag, text) {
 
 async function request(path, body) {
   const response = await fetch(path, {
-    headers:{Authorization:'Bearer '+token, 'Content-Type':'application/json'},
+    headers:{...(path==='/state'?{'X-AutoWeb-Revision':String(revision)}:{}),Authorization:'Bearer '+token, 'Content-Type':'application/json'},
     method:body ? 'POST':'GET', body:body && JSON.stringify(body)
   });
-  if (!response.ok) throw Error('Studio request failed. Check the session and command.');
+  if (!response.ok) {
+    const {error}=await response.json();
+    throw Error(error==='Workflow'?'Check required fields and the order of branches.':(error || 'Session unavailable'));
+  }
   return response.json();
 }
 
 async function send(command, options = {}) {
   get('notice').textContent = '';
-  try { render(await request('/command',{command,...options})); }
+  try { render(await request('/command',{command,...options})); return true; }
   catch (error) { get('notice').textContent = error.message; }
 }
 for (const cmd of ['run','step','pause','retry','stop','pick']) get(cmd).onclick = () => send(cmd);
@@ -62,6 +65,21 @@ function render(state) {
   if (state.revision <= revision) return;
   revision = state.revision;
   const {steps,index,status} = state;
+  get('build').disabled=status!=='ready';
+  get('preview').hidden=!state.preview;
+  get('meta').textContent=(state.strict?'Strict':'Standard')+' · '+state.records+' data rows · '+state.stats.ms+' ms';
+  get('count').textContent=state.stats.network.length;
+  get('network').replaceChildren(...state.stats.network.slice().reverse().map(event=>{
+    const row=node('tr','');
+    if (event.failed) row.className='failed';
+    for (const v of [event.endpoint,event.method,event.status || 'Failed',event.ms+' ms']) row.append(node('td',v));
+    return row;
+  }));
+  get('recovery').hidden=!state.recovery || status==='stopped';
+  if (state.review) {
+    get('totals').textContent=Object.entries(state.review.counts).map(([k,v])=>k+' '+v).join('   ·   ');
+    get('matches').textContent=state.review.records.map(r=>r.token.slice(0,16)+'   '+r.status).join('\n') || 'No records to review';
+  }
   const active = ['paused','ready'].includes(status);
   get('browser').textContent = state.browser + ' · Local';
   get('title').textContent = state.origin;
@@ -72,7 +90,7 @@ function render(state) {
   get('run').disabled = get('step').disabled = !active || !!state.skipped;
   get('review').hidden = !state.skipped;
   get('omitted').textContent = state.skipped+' interactions omitted. Check the recorded steps before replay.';
-  get('repair').hidden = !index || !(status==='paused' || state.canRetry);
+  get('repair').hidden = !steps[index]?.css || !index || !(status==='paused' || state.canRetry);
   const choices = state.locator ? [{css:state.locator,score:'Picked'},...state.repairs] : state.repairs;
   get('choices').replaceChildren(...choices.map(({css,score})=>{
     const button=node('button',score+' · Use '+css);
@@ -84,8 +102,9 @@ function render(state) {
   get('stop').disabled = status==='stopped';
   get('retry').hidden = !(status === 'error' && state.canRetry);
   get('caption').textContent = 'CURRENT TARGET';
-  get('target').textContent = steps[index]?.css || '—';
+  get('target').textContent = steps[index]?.css || steps[index]?.action || '—';
   if (status==='stopped') {
+    get('report').disabled=true;
     get('variables').replaceChildren();
     get('query').value='';
     get('export').disabled=true;
@@ -98,8 +117,8 @@ function render(state) {
     bp.setAttribute('aria-label','Breakpoint step '+(i+1));
     bp.setAttribute('aria-pressed',String(state.breaks.includes(i)));
     bp.onclick = () => send('break',{index:i});
-    row.append(bp,node('strong',step.action),node('code',step.css),
-      node('span',i<index ? '✓ '+step.ms+' ms' : i===index ? '▸' : ''));
+    row.append(bp,node('strong',step.action),node('code',step.css || step.variable || step.tab || step.as || ''),
+      node('span',i===index ? '▸' : step.ms!=null ? '✓ '+step.ms+' ms' : ''));
     return row;
   }));
   if (index !== lastStep) get('steps').children[index]?.scrollIntoView({block:'nearest'});
@@ -124,7 +143,7 @@ function render(state) {
 async function refresh() {
   try {
     render(await request('/state'));
-    if (get('status').dataset.state!=='stopped') setTimeout(refresh,350);
+    if (get('status').dataset.state!=='stopped') setTimeout(refresh,document.hidden?2000:350);
   } catch {
     if (get('status').dataset.state==='stopped') return;
     get('status').textContent = 'Offline';

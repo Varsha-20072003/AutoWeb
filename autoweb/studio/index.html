@@ -6,6 +6,7 @@
 <title>AutoWeb Studio</title>
 <link rel="stylesheet" href="/studio.css">
 <script defer src="/studio.js"></script>
+<script defer src="/builder.js"></script>
 </head>
 <body>
 <header>
@@ -13,18 +14,20 @@
   <div class="connection"><i></i><span id="browser">Connecting</span></div>
 </header>
 <main>
- <div class="heading"><div><small>WORKFLOW DEBUGGER</small><h1 id="title">Loading session</h1></div>
+ <div class="heading"><div><small>WORKFLOW STUDIO · 3.0</small><h1 id="title">Loading session</h1></div>
  <nav aria-label="Execution controls">
+   <button id="build" disabled>Build</button>
    <button id="run" disabled><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M5 3v18l15-9z"/></svg> Run</button><button id="step" disabled><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M3 4v16l13-8z M19 4h2v16h-2z"/></svg> Step</button>
    <button id="pause" disabled><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M5 4h5v16H5z M14 4h5v16h-5z"/></svg> Pause</button><button id="retry" hidden>Retry</button>
    <button id="stop" disabled><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M5 5h14v14H5z"/></svg> Stop</button>
  </nav></div>
+ <p id="preview" hidden>Batch preview only. Use project run to execute with checkpoints.</p>
  <div class="workspace">
   <section class="plan">
    <div class="bar"><h2>Steps <span id="progress"></span></h2><b id="status">Offline</b></div>
    <progress id="meter" value="0" max="1"></progress>
    <div id="steps"></div>
-   <footer>Click a step number to toggle a breakpoint.</footer>
+   <footer><span id="meta"></span> · Click a number to toggle a breakpoint.</footer>
   </section>
   <section class="inspector">
    <div class="bar"><h2>Inspector</h2><button id="pick" disabled>⌖ &nbsp;Pick element</button></div>
@@ -35,13 +38,43 @@
     <div class="variable"><input id="query" placeholder="Control name" aria-label="Control name"><button id="suggest">Find</button></div>
     <div id="choices"></div>
    </div>
-   <button id="export">Save workflow copy</button>
+   <div class="exports"><button id="export">Save workflow copy</button><button id="report">Save report</button></div>
    <small>VARIABLES</small><div id="variables"></div>
    <div id="snapshots" hidden><small>SNAPSHOTS</small><div id="images"></div><img alt="Target page snapshot" hidden></div>
    <p id="notice" role="alert"></p></div>
   </section>
   <section class="console"><div class="bar"><h2>Execution log</h2><span>LOCAL SESSION</span></div>
     <div id="events" role="log"></div></section>
+  <section class="wide">
+    <div class="bar"><h2>Network <span id="count"></span></h2><small>REDACTED · LAST 200</small></div>
+    <div class="scroll"><table><thead><tr><th>Route</th><th>Method</th><th>Status</th><th>Duration</th></tr></thead><tbody id="network"></tbody></table></div>
+  </section>
+  <section id="recovery" class="wide" hidden>
+    <div class="bar"><h2>Batch recovery</h2><button id="reviewBatch">Refresh</button></div>
+    <div class="detail">
+      <div id="totals">Refresh to inspect the closed batch.</div>
+      <div class="controls"><input id="rowId" aria-label="Record ID" placeholder="Record ID">
+      <select id="idType" aria-label="ID type"><option>Text</option><option>Number</option></select>
+      <button id="lookup">Find record</button></div>
+      <pre id="matches"></pre>
+      <div class="controls"><input id="receipt" placeholder="Receipt reference" maxlength="128" aria-label="Receipt reference">
+      <button id="confirmed">Mark confirmed</button><button id="prevented">Allow retry</button></div>
+      <p>Check the destination first. Allow retry only when the original write never happened.</p>
+    </div>
+  </section>
  </div>
 </main>
-</body></html>
+<dialog id="builder">
+ <div class="bar"><h2>Workflow builder</h2><button id="discard">Cancel</button></div>
+ <div class="edit-grid">
+  <div class="sequence"><div class="controls"><select id="action" aria-label="New action"></select><button id="add">+ Add step</button></div>
+   <div id="draft"></div>
+  </div>
+  <div class="properties"><small id="editTitle">STEP PROPERTIES</small>
+    <div id="fields"></div>
+    <div class="controls" id="tools"><button id="up" aria-label="Move up">↑</button><button id="down" aria-label="Move down">↓</button>
+      <button id="remove">Remove</button></div>
+  </div>
+ </div>
+ <div class="bar"><span id="hint" role="status">Drag steps to reorder. Changes apply to this session.</span><button id="apply">Apply changes</button></div>
+</dialog></body></html>

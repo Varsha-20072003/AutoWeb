@@ -2,6 +2,11 @@ import { Browser, detect, windowControl } from './index.mjs';
 
 async function main([command, ...args]) {
   const [name,url,prefix] = args.filter(v=>!v.startsWith('--'));
+  if (command==='project') return (await import('./tools/project.mjs')).projectCommand(args);
+  if (command==='secret') {
+    if (args.length!==2 || !['set','delete'].includes(name)) throw Error('Use secret set NAME or secret delete NAME');
+    return (await import('./tools/windows.mjs')).secret(name,url);
+  }
   if (command === 'recovery') {
     const {recovery} = await import('./tools/checkpoint.mjs');
     if (![1,2,4].includes(args.length)) throw Error('Usage: recovery DIRECTORY [ID_AS_JSON [confirmed|prevented RECEIPT]]');
@@ -25,7 +30,7 @@ async function main([command, ...args]) {
     }
     if (!name) return;
   } else if (command !== 'pick' || !name || !url) {
-    throw new Error('Usage: node autoweb/cli.mjs doctor [edge|chrome|chromium] | pick <browser> <url> | record <browser> <url> [prefix] | studio [browser] [workflow.json]');
+    throw new Error('Usage: node autoweb/cli.mjs doctor [edge|chrome|chromium] | pick <browser> <url> | record <browser> <url> [prefix] | studio [browser] [workflow.json|project] | project init|check|run|history|schedule|migrate | secret set|delete | recovery <directory>');
   }
   const browser = await Browser.launch({ browser:name, headless:command === 'doctor',
     profile:command === 'doctor' ? null : 'default' });

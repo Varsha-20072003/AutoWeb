@@ -1,22 +1,17 @@
-import { validate } from '../tools/workflow.mjs';
-import { check } from '../engine/transport.mjs';
-import { originOf } from '../safety/permissions.mjs';
+import {check} from '../engine/transport.mjs';
+import {Machine} from '../engine/workflow.mjs';
+import {reads,targets} from '../tools/plan.mjs';
+import {recovery} from '../tools/checkpoint.mjs';
 
-export class Session {
-  constructor(browser, flow, {screenshots=false} = {}) {
-    this.browser = browser;
-    const {url, steps} = validate(flow);
-    check(!flow.strict || browser.policy?.strict,'Approval','This workflow requires strict mode');
-    this.origin = originOf(url);
-    this.url = url;
-    this.skipped = flow.skipped ?? 0;
-    this.repairs = [];
-    this.steps = [{action:'goto',css:new URL(url).pathname}, ...steps.map(({action,css,variable,approval,expect})=>({action,css,variable,approval,expect}))];
-    this.inputs = new Map();
+export class Session extends Machine {
+  constructor(browser,flow,options={}) {
+    super(browser,flow,{...options,network:true});
+    this.checkpoint=options.checkpoint;
+    this.repairs=[];
     this.breakpoints = new Set();
     this.events = [];
     this.images = new Map();
-    this.capture = screenshots;
+    this.capture = !!options.screenshots;
     this.index = 0;
     this.status = 'ready';
     this.revision = 0;
@@ -33,17 +28,29 @@ export class Session {
     return {
       origin:this.origin, browser:this.browser.options.browser, steps:this.steps, status:this.status,
       events:this.events, index:this.index, breaks:[...this.breakpoints], revision:this.revision,
-      variables:[...new Set(this.steps.map(s=>s.variable).filter(Boolean))].map(name=>({name, ready:this.inputs.has(name)})),
-      skipped:this.skipped,repairs:this.repairs,locator:this.locator, canRetry:this.canRetry, images:[...this.images.keys()]
+      variables:this.variables.map(name=>({name, ready:this.inputs.has(name)})),
+      preview:!!this.browser.policy?.dryRun,review:this.review, recovery:!!this.checkpoint, strict:this.strict, records:this.rows.length,
+      stats:this.stats(), skipped:this.skipped,repairs:this.repairs,locator:this.locator, canRetry:this.canRetry, images:[...this.images.keys()]
     };
-  }
-
-  exportFlow() {
-    return {version:1,url:this.url,strict:Boolean(this.browser.policy?.strict),skipped:this.skipped,steps:this.steps.slice(1).map(({ms,length,...step})=>step)};
   }
 
   async command({command, index, name, value}) {
     check(this.status!=='stopped' || command==='stop','State','Session has stopped');
+    if (command==='edit') {
+      check(this.status==='ready' && !this.busy && Array.isArray(value),'State','Edit before starting');
+      this.configure({version:2,steps:value,url:this.url,skipped:this.skipped});
+      this.breakpoints.clear();
+      for (const k of this.inputs.keys()) if (!this.variables.includes(k)) this.inputs.delete(k);
+      this.log('Updated workflow · '+value.length+' actions');
+      return;
+    }
+    if (command==='recovery') {
+      check(this.checkpoint && !this.busy,'State','Open Studio with a closed checkpoint');
+      const report=recovery(this.checkpoint,value);
+      this.review={counts:report.counts,records:report.records.filter(r=>r.status==='review' || value?.id!=null).slice(0,100)};
+      this.log('Checked batch status');
+      return;
+    }
     if (command === 'break') {
       check(this.steps[index] && Number.isInteger(index), 'Step','Invalid step');
       if (this.breakpoints.has(index)) this.breakpoints.delete(index);
@@ -58,7 +65,9 @@ export class Session {
       this.locator=null;
       this.inputs.clear();
       this.log('Stopped. Close Studio to end this session.');
-      await this.page?.close().catch(()=>{});
+      this.output=[];
+      this.review=null;
+      await this.close();
       return;
     }
     if (command === 'pause' && this.status === 'running') {
@@ -73,7 +82,7 @@ export class Session {
       return;
     }
     if (command==='suggest' || command==='repair') {
-      check(this.page && this.index>0 && index===this.index &&
+      check(this.page && targets.includes(this.steps[this.index]?.action) && this.index>0 && index===this.index &&
         (this.status==='paused' || this.canRetry),'State','Pause before repairing a step');
       this.busy=true;
       try {
@@ -86,6 +95,7 @@ export class Session {
             'Locator','Choose a reviewed selector');
           check(await this.page.locator(value).count()===1,'Locator','Replacement is no longer unique');
           this.steps[index].css=value;
+          delete this.steps[index].fallbacks;
           this.repairs=[];
           this.locator=null;
           this.log('Updated selector for step '+(index+1));
@@ -94,7 +104,7 @@ export class Session {
       return;
     }
     if (command === 'set') {
-      check(typeof value === 'string' && this.steps.some(s=>s.variable === name),'Variable','Unknown variable');
+      check(typeof value === 'string' && this.variables.includes(name),'Variable','Unknown variable');
       this.inputs.set(name,value);
       this.revision++;
       return;
@@ -128,28 +138,17 @@ export class Session {
   async execute() {
     try {
       while (this.status === 'running') {
-        const step = this.steps[this.index];
+        const i=this.index, step=this.steps[i];
         this.canRetry = false;
-        if (step.variable && !this.inputs.has(step.variable)) {
-          this.status = 'paused';
-          this.log('Set ' + step.variable + ' to continue');
+        const missing=this.variables.find(v=>!this.inputs.has(v));
+        if (missing) {
+          this.status='paused';
+          this.log('Set '+missing+' to continue');
           return;
         }
-        const started = Date.now();
-        if (step.action === 'goto') {
-          this.page = await this.browser.newPage();
-          if (this.status === 'stopped') return this.page.close();
-          await this.page.goto(this.url);
-        } else {
-          check(await this.page.origin() === this.origin,'Origin','Target origin changed');
-          const locator = this.page.locator(step.css);
-          const arg = step.variable ? this.inputs.get(step.variable) : undefined;
-          const options = {approval:step.approval,expect:step.expect};
-          const result = step.variable ? await locator[step.action](arg,options) : await locator[step.action](options);
-          if (step.action === 'text') step.length = result.length;
-        }
-        if (this.status === 'stopped') return;
-        step.ms = Date.now()-started;
+        await this.advance();
+        if (this.status==='stopped') return;
+        if (this.total%50===0) await new Promise(resolve=>setImmediate(resolve));
         if (this.capture) {
           try {
             if (await this.page.origin() === this.origin) {
@@ -157,15 +156,16 @@ export class Session {
               const {data} = await this.page.capture({format:'jpeg',quality:55});
               if (this.status==='stopped') return;
               if (this.images.size === 5) this.images.delete(this.images.keys().next().value);
-              this.images.set(this.index, data);
+              this.images.set(i, data);
             }
           } catch { this.log('Snapshot unavailable'); }
         }
         if (this.status === 'stopped') return;
-        this.log('Step ' + (++this.index) + ' · ' + step.action + ' · ' + step.ms + ' ms');
+        this.log('Step ' + (i+1) + ' · ' + step.action + ' · ' + step.ms + ' ms');
         if (this.index === this.steps.length) {
           this.status = 'complete';
           this.inputs.clear();
+          this.values.clear();
           this.log('Workflow complete');
         } else if (this.mode === 'step' || this.breakpoints.has(this.index)) {
           this.status = 'paused';
@@ -176,7 +176,8 @@ export class Session {
       if (this.status === 'stopped') return;
       this.status = 'error';
       this.inputs.clear();
-      this.canRetry = ['text','wait'].includes(this.steps[this.index].action);
+      this.canRetry = reads.has(this.steps[this.index]?.action) || error.code==='Review' && error.outcome==='prevented';
+      if (error.code==='Review') this.repairs=(this.steps[this.index]?.fallbacks ?? []).map(css=>({css,score:'Fallback'}));
       this.log((error.code || 'Error') + ' at step ' + (this.index+1) +
         (this.canRetry ? '. Check the locator and retry.' : '. Check the page before running again.'));
     }
