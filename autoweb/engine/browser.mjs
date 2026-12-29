@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { AutoWebError, Transport, check } from './transport.mjs';
 import { Policy } from '../safety/permissions.mjs';
 import { Page } from './page.mjs';
+import { guard, pause } from './operation.mjs';
 import { runJobs } from './tasks.mjs';
 
 const win = process.platform === 'win32';
@@ -33,6 +34,7 @@ function profilePath(name, profile) {
 
 export class Browser {
   #stop = new AbortController();
+  #pointerBusy = false;
   #pages = new Map();
   #sessions = new Map();
   #closing = new Set();
@@ -181,9 +183,22 @@ export class Browser {
     return pages.filter(p=>p && !p.signal.aborted && !this.#closing.has(p.id));
   }
 
+  // Chromium may suspend pointer delivery to a background tab. Keep focus
+  // stable from the first movement through release, leaving reads concurrent.
+  async withPointer(action) {
+    const waited=this.#pointerBusy;
+    while (this.#pointerBusy) await pause(8,this.signal);
+    guard();
+    this.check();
+    this.#pointerBusy=true;
+    try { return await action(waited); }
+    finally { this.#pointerBusy=false; }
+  }
+
   async newPage({ newWindow = false } = {}) {
     this.check();
-    const { targetId } = await this.transport.send('Target.createTarget', { url: 'about:blank', newWindow });
+    const { targetId } = await this.withPointer(()=>
+      this.transport.send('Target.createTarget', { url: 'about:blank', newWindow }));
     return this.#attach({ targetId, url: 'about:blank' });
   }
 

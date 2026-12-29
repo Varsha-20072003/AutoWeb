@@ -1,14 +1,15 @@
-# AutoWeb 3.0.1
+# AutoWeb 3.0.2
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
-## Fixes in 3.0.1
+## Fixes since 3.0.0
 
+- When a background tab needs a click, AutoWeb activates it and checks the target again. Pointer actions take turns while independent reads can run concurrently.
 - Missing write receipts now require review. A saved read-only job can fetch its result again.
 - Page navigation handles URL fragments. Open notifications no longer keep an otherwise idle page waiting.
 - Table extraction waits for `aria-busy` to clear, skips hidden rows and stops at hidden Next buttons.
 - Form actions reject missing values, disabled controls and ambiguous option values. Downloads check for an existing file before clicking.
-- Spreadsheet imports skip formatted empty Excel cells. Invalid exports leave the previous file intact. [See the upgrade notes](docs/v3.md#upgrading-to-301).
+- Spreadsheet imports skip formatted empty Excel cells. Invalid exports leave the previous file intact. [See the upgrade notes](docs/v3.md#upgrading-to-302).
 
 ## New in 3.0
 

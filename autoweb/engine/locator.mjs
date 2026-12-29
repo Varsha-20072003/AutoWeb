@@ -124,7 +124,22 @@ export class Locator {
       if (type === 'fill') await verify('value',arg);
       return;
     }
-    if (type === 'check' && await invoke('toggle') === arg) return;
+    const changed=await page.browser.withPointer(async waited=>{
+      if (type==='check' && await invoke('toggle')===arg) return false;
+      if (waited || await page.evaluate(()=>document.hidden)) {
+        await page.send('Page.bringToFront');
+        const current=await invoke('confirm');
+        check(current.node===point.node && current.x===point.x && current.y===point.y,
+          'Locator','Target changed while activating the tab');
+      }
+      await this.#mouse(type,arg,options,point,invoke);
+      return true;
+    });
+    if (changed && type==='check') await verify('toggle',arg);
+  }
+
+  async #mouse(type,arg,options,point,invoke) {
+    const page=this.page;
     const mouse = (type, { x, y }, params = {}) => page.send('Input.dispatchMouseEvent', { type, x, y, ...params });
     await mouse('mouseMoved', point);
     if (type === 'hover') return;
@@ -161,7 +176,6 @@ export class Locator {
         await mouse('mouseReleased', end, params);
       }
     }
-    if (type === 'check') await verify('toggle',arg);
   }
 
   click(options) { return this.action('click', null, options); }

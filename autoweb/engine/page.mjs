@@ -64,7 +64,7 @@ export class Page extends Scope {
   }
   async origin() { return this.browser.policy.verify(await this.url()); }
   async title() { await this.origin(); return this.evaluate(() => document.title); }
-  activate() { return this.send('Page.bringToFront'); }
+  activate() { return this.browser.withPointer(()=>this.send('Page.bringToFront')); }
   async waitUntil(rule, options) { return waitUntil(this,rule,options); }
   networkIdle(ms) { return !this.#requests.size && performance.now()-this.#activity>=ms; }
   waitFor(selector, options) { return this.locator(selector).wait(options); }

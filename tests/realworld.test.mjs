@@ -102,6 +102,36 @@ test('real browser scenarios',async t=>{
     assert.equal(readFileSync(join(dir,'daily.txt'),'utf8'),'original');
     assert.deepEqual(readdirSync(dir),['daily.txt']);
   });
+  await t.test('background and simultaneous clicks reach only the intended tabs',async()=>{
+    const front=await b.newPage();
+    try {
+      await Promise.all([p.goto(url),front.goto(url)]);
+      for (const tab of [p,front]) {
+        await tab.evaluate(()=>{
+          go.textContent='0';
+          go.onclick=()=>go.textContent=String(Number(go.textContent)+1);
+        });
+      }
+      await front.activate();
+      assert.equal(await p.evaluate(()=>document.hidden),true);
+      await p.locator('#go').click();
+      await Promise.all([front.locator('#go').click(),p.locator('#go').click()]);
+      assert.equal(await front.locator('#go').text(),'1');
+      assert.equal(await p.locator('#go').text(),'2');
+    } finally {await front.close();}
+  });
+  await t.test('a queued click cannot fire after cancellation',async()=>{
+    await p.goto(url);
+    const abort=new AbortController();
+    await b.withPointer(async()=>{
+      const waiting=p.locator('#box').click({signal:abort.signal});
+      await new Promise(resolve=>setTimeout(resolve,100));
+      abort.abort();
+      await assert.rejects(waiting,{code:'Cancelled',outcome:'prevented'});
+    });
+    await p.locator('#go').click();
+    assert.equal(await p.locator('#box').checked(),false);
+  });
   await t.test('concurrent tabs cannot request two downloads to the same path',async()=>{
     const second=await b.newPage();
     try {
