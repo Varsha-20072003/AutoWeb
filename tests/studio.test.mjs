@@ -24,6 +24,9 @@ test('local Studio controls a real target tab',async t=>{
   await ui.goto(url);
   await ui.waitFor('#var-product');
   assert.equal(new URL(await ui.url()).hash,'');
+  // Reloading the same Studio tab keeps working via per-tab sessionStorage.
+  await ui.reload();
+  await ui.waitFor('#var-product');
   await ui.locator('#var-product').fill('Desk lamp');
   await ui.text('Set').click();
   await ui.waitFor('[placeholder="••••••••"]');
@@ -49,6 +52,7 @@ test('local Studio controls a real target tab',async t=>{
   await ui.waitFor('img');
   await ui.locator('#stop').click();
   await ui.waitFor('#status[data-state=stopped]');
+  assert.equal(await ui.evaluate(()=>sessionStorage.length),0);
   assert.equal(session.images.size,0);
   assert.equal((await fetch(root.origin+'/state',{headers:{Authorization:headers.Authorization}})).status,403);
 });

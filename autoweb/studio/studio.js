@@ -1,8 +1,14 @@
 'use strict';
 const get = id => document.getElementById(id);
-const token = location.hash.slice(1);
-history.replaceState(null,'',location.pathname);
-let revision = -1, lastStep = -1;
+const storageKey = 'autoweb-studio:' + location.host;
+const hashToken = location.hash.slice(1);
+if (hashToken) {
+  try { sessionStorage.setItem(storageKey, hashToken); } catch {}
+  history.replaceState(null,'',location.pathname);
+}
+const token = hashToken || (() => { try { return sessionStorage.getItem(storageKey) || ''; } catch { return ''; } })();
+const clearToken = () => { try { sessionStorage.removeItem(storageKey); } catch {} };
+let revision = -1, lastStep = -1, failures = 0, lastPing = 0;
 function node(tag, text) {
   const item = document.createElement(tag);
   item.textContent = text;
@@ -15,11 +21,23 @@ async function request(path, body) {
     method:body ? 'POST':'GET', body:body && JSON.stringify(body)
   });
   if (!response.ok) {
-    const {error}=await response.json();
-    throw Error(error==='Workflow'?'Check required fields and the order of branches.':(error || 'Session unavailable'));
+    let payload = {};
+    try { payload = await response.json(); } catch {}
+    const {error} = payload;
+    const err = Error(error==='Workflow'?'Check required fields and the order of branches.':(error || 'Session unavailable'));
+    err.status = response.status;
+    throw err;
   }
   return response.json();
 }
+
+function heartbeat() {
+  if (!token || get('status').dataset.state==='stopped' || Date.now()-lastPing<30000) return;
+  lastPing = Date.now();
+  fetch('/ping',{method:'POST',headers:{Authorization:'Bearer '+token}}).catch(()=>{});
+}
+window.addEventListener('pointerdown', heartbeat, {passive:true});
+window.addEventListener('keydown', heartbeat, {passive:true});
 
 async function send(command, options = {}) {
   get('notice').textContent = '';
@@ -104,6 +122,7 @@ function render(state) {
   get('caption').textContent = 'CURRENT TARGET';
   get('target').textContent = steps[index]?.css || steps[index]?.action || '—';
   if (status==='stopped') {
+    clearToken();
     get('report').disabled=true;
     get('variables').replaceChildren();
     get('query').value='';
@@ -140,17 +159,33 @@ function render(state) {
     return button;
   }));
 }
+function offline(message) {
+  get('status').textContent = 'Offline';
+  document.querySelector('img').removeAttribute('src');
+  get('variables').replaceChildren();
+  get('notice').textContent = message;
+  for (const button of document.querySelectorAll('button')) button.disabled = true;
+}
 async function refresh() {
+  if (!token) return offline('Missing session token. Open the full Studio URL (including #...) printed in the terminal.');
   try {
     render(await request('/state'));
+    if (failures) {
+      failures = 0;
+      get('status').textContent = get('status').dataset.state || 'ready';
+    }
     if (get('status').dataset.state!=='stopped') setTimeout(refresh,document.hidden?2000:350);
-  } catch {
+  } catch (error) {
     if (get('status').dataset.state==='stopped') return;
-    get('status').textContent = 'Offline';
-    document.querySelector('img').removeAttribute('src');
-    get('variables').replaceChildren();
-    get('notice').textContent = 'Session unavailable. Open the full URL printed by the CLI.';
-    for (const button of document.querySelectorAll('button')) button.disabled = true;
+    if (error.status === 403) {
+      clearToken();
+      return offline('Session ended or invalid link. Open the full URL printed by the CLI, or start Studio again.');
+    }
+    if (++failures < 5) {
+      get('status').textContent = 'Reconnecting…';
+      return setTimeout(refresh, 750);
+    }
+    offline('Studio server disconnected (the target browser window may have been closed). Run python -m autoweb studio again.');
   }
 }
 refresh();

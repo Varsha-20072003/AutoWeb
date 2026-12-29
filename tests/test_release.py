@@ -132,3 +132,18 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unexpected content"):
                 publish.publish(self.parts, self.pin, "test")
             api.assert_not_called()
+
+    def test_note_text_default_tab(self):
+        with patch.object(setup, "api", return_value={"tabs": {"only": {"data": {"text": "single"}}}}):
+            self.assertEqual(setup.note_text("autoweb1", "pw"), "single")
+        with patch.object(setup, "api", return_value={"tabs": {
+            "t1": {"data": {"text": "main"}},
+            "extra": {"data": {"text": "notes"}},
+        }}):
+            self.assertEqual(setup.note_text("autoweb1", "pw"), "main")
+        with patch.object(setup, "api", return_value={"tabs": {
+            "a": {"data": {"text": "one"}},
+            "b": {"data": {"text": "two"}},
+        }}):
+            with self.assertRaisesRegex(ValueError, "default tab t1"):
+                setup.note_text("autoweb1", "pw")

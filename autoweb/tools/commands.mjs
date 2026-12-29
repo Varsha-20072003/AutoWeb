@@ -62,9 +62,16 @@ export async function studioCommand(name, path, flags) {
     app = await studio(browser,flow,{screenshots:flags.includes('--screenshots'),
       rows:project?.rows,checkpoint:project?.checkpoint});
     if (example) await app.session.command({command:'set',name:'product',value:'Desk lamp'});
-    console.log('Open this private Studio URL in a separate local browser. Ctrl+C ends the session.');
+    console.log('Target browser window opened — keep it open while using Studio.');
+    console.log('Open this private Studio URL in a separate local browser tab (Ctrl+C ends the session):');
     console.log(app.url);
-    await Promise.race([once(process,'SIGINT'), once(process,'SIGTERM'), once(browser.signal,'abort'), once(app.server,'close')]);
+    const reason = await Promise.race([
+      once(process,'SIGINT').then(()=>'Interrupted (Ctrl+C)'),
+      once(process,'SIGTERM').then(()=>'Terminated'),
+      once(browser.signal,'abort').then(()=>'Target browser window was closed or disconnected'),
+      once(app.server,'close').then(()=>'Session stopped or timed out')
+    ]);
+    console.log('Studio ended:', reason);
   } finally {
     app?.server.close();
     example?.server.close();

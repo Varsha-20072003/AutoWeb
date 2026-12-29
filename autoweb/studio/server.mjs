@@ -40,9 +40,9 @@ export async function demo() {
 
 export async function studio(browser, flow, options) {
   const session = new Session(browser, flow, options);
-  const idle = options?.idleTimeout ?? 15*60*1000;
+  const idle = options?.idleTimeout ?? 60*60*1000;
   let lastCommand=Date.now();
-  let token = randomBytes(32).toString('hex');
+  let token = randomBytes(24).toString('hex');
   const {server,origin} = await listen(async (req,res) => {
     res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     res.setHeader('Cache-Control','no-store');
@@ -61,17 +61,27 @@ export async function studio(browser, flow, options) {
         return res.end(await readFile(new URL(file,import.meta.url)));
       }
       if (!token || req.headers.authorization !== 'Bearer '+token) return end(403,{});
+      if (req.method==='POST' && req.url==='/ping') {
+        lastCommand=Date.now();
+        return end(200,{ok:true});
+      }
       if (req.method==='GET' && req.url==='/report') {
+        lastCommand=Date.now();
         const {report}=await import('../tools/report.mjs');
         return end(200,{html:report({...session.stats(),status:session.status})});
       }
-      if (req.method==='GET' && req.url === '/workflow') return end(200,session.exportFlow());
+      if (req.method==='GET' && req.url === '/workflow') {
+        lastCommand=Date.now();
+        return end(200,session.exportFlow());
+      }
       if (req.method==='GET' && req.url === '/state') {
         if (req.headers['x-autoweb-revision']===String(session.revision)) return end(200,{revision:session.revision});
         return end(200,session.state());
       }
-      if (req.method==='GET' && req.url.startsWith('/image/'))
+      if (req.method==='GET' && req.url.startsWith('/image/')) {
+        lastCommand=Date.now();
         return end(200,{data:session.images.get(Number(req.url.slice(7)))});
+      }
       if (req.method !== 'POST' || req.url !== '/command' || req.headers['content-type'] !== 'application/json') return end(404,{});
       req.setEncoding('utf8');
       let body = '';

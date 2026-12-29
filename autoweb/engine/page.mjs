@@ -28,11 +28,13 @@ export class Page extends Scope {
   }
 
   async init() {
+    const setupTimeout = Math.max(this.browser.timeout, 15000);
     const [frame]=await Promise.all([
-      this.frameInfo(),
-      this.send('Page.enable').then(()=>this.send('Page.setLifecycleEventsEnabled',{enabled:true})),
-      this.send('Network.enable'),
-      this.browser.policy.origins && this.send('Fetch.enable',{patterns:[{resourceType:'Document',requestStage:'Request'}]})
+      this.frameInfo(setupTimeout),
+      this.send('Page.enable', undefined, setupTimeout)
+        .then(()=>this.send('Page.setLifecycleEventsEnabled',{enabled:true}, setupTimeout)),
+      this.send('Network.enable', undefined, setupTimeout),
+      this.browser.policy.origins && this.send('Fetch.enable',{patterns:[{resourceType:'Document',requestStage:'Request'}]}, setupTimeout)
     ]);
     this.frameId=frame.id;
   }
@@ -57,7 +59,9 @@ export class Page extends Scope {
     return this.browser.transport.send(method, args, this.sessionId, timeout);
   }
 
-  async frameInfo() { return (await this.send('Page.getFrameTree')).frameTree.frame; }
+  async frameInfo(timeout = this.browser.timeout) {
+    return (await this.send('Page.getFrameTree', undefined, timeout)).frameTree.frame;
+  }
   async url() {
     const frame=await this.frameInfo();
     return frame.url+(frame.urlFragment ?? '');

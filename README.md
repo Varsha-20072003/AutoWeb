@@ -1,10 +1,12 @@
-# AutoWeb 3.0.3
+# AutoWeb 3.0.4
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
 ## Fixes since 3.0.0
 
-- The installer checks Windows filenames without a deprecated Python API. It validates the release checksum format before asking for the notepad password. [Upgrade an installed copy](docs/distribution.md#updating-from-302).
+- Improved Windows Edge and Chrome startup reliability: disables first-run sync/extension popups, ignores `extension://` and internal browser tabs, avoids hiding visible windows (`windowsHide: headless`), handles transient Windows `DevToolsActivePort` locks (`EBUSY`/`EPERM`), extends launch and tab-init timeouts, and caps parallel test launches in `tools/validate.py`.
+- Studio now keeps its per-tab session token in `sessionStorage` so refreshing the tab stays connected, retries transient disconnects, refreshes idle timeout during user activity (60 min default), and prints why a session ended. Includes a [Copilot handover guide](docs/copilot-handover.md).
+- The installer checks Windows filenames without a deprecated Python API, validates the release checksum format before asking for the notepad password, and reads the default `t1` tab cleanly if extra note tabs exist. [Upgrade an installed copy](docs/distribution.md#updating-from-302).
 - When a background tab needs a click, AutoWeb activates it and checks the target again. Pointer actions take turns while independent reads can run concurrently.
 - Missing write receipts now require review. A saved read-only job can fetch its result again.
 - Page navigation handles URL fragments. Open notifications no longer keep an otherwise idle page waiting.

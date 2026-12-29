@@ -24,7 +24,7 @@ export function detect() {
 }
 
 function profilePath(name, profile) {
-  if (profile === null) return mkdtempSync(join(tmpdir(), 'autoweb-'));
+  if (profile === null) return realpathSync(mkdtempSync(join(tmpdir(), 'autoweb-')));
   check(typeof profile === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(profile),
     'Profile', 'Use a short profile name, or null for a temporary session');
   const dir = join(win && process.env.LOCALAPPDATA || homedir(), '.autoweb', 'profiles', name + '-' + profile);
@@ -79,43 +79,54 @@ export class Browser {
     const portFile = join(dir, 'DevToolsActivePort');
     const cleanup = () => {
       if (this.detached) return;
-      else if (profile === null) rmSync(dir, { force: true, recursive: true, maxRetries: 5 });
+      else if (profile === null) rmSync(dir, { force: true, recursive: true, maxRetries: 10, retryDelay: 100 });
       else rmSync(lock, { force: true });
     };
     this.unlock = () => rmSync(lock, { force: true });
+    let exitCode;
     try {
       rmSync(portFile, { force: true });
-      this.child = spawn(path, [
+      const args = [
         '--user-data-dir=' + dir, '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
-        '--no-first-run', '--no-default-browser-check', ...(headless ? ['--headless'] : []), 'about:blank'
-      ], { stdio: 'ignore', windowsHide: true });
+        '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-extensions',
+        '--disable-default-apps', '--disable-background-networking', '--disable-component-update',
+        '--no-service-autorun',
+        '--disable-features=msEdgeAutoSignIn,msImplicitSignIn,msEdgeFRE,msEdgeAccountConsistency',
+        ...(headless ? ['--headless'] : []), 'about:blank'
+      ];
+      this.child = spawn(path, args, { stdio: 'ignore', windowsHide: headless });
     } catch (error) {
       cleanup();
       throw error;
     }
     this.exited = new Promise(resolveExit => {
       this.child.once('error', () => { this.failed = true; });
-      this.child.once('close', () => {
+      this.child.once('close', code => {
+        exitCode = code;
         this.ended = true;
         this.transport?.shutdown();
         try { cleanup(); } catch { this.cleanupFailed = true; }
         resolveExit();
       });
     });
-    const until = Date.now() + (this.options.launchTimeout ?? 20000);
+    const until = Date.now() + (this.options.launchTimeout ?? 30000);
     while (Date.now() < until && !this.ended && !this.failed) {
       let data;
       try { data = readFileSync(portFile, 'utf8'); } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
+        if (!['ENOENT', 'EBUSY', 'EPERM'].includes(error.code)) throw error;
       }
       const match = /^(\d+)\r?\n(\/devtools\/browser\/[a-z0-9-]+)$/i.exec(data?.trim());
       if (match) {
-        this.transport = await Transport.connect('ws://127.0.0.1:' + match[1] + match[2], this.timeout);
+        this.transport = await Transport.connect('ws://127.0.0.1:' + match[1] + match[2], Math.max(this.timeout, 15000));
         break;
       }
       await sleep(60);
     }
-    check(this.transport, 'Launch', 'Browser failed to start local DevTools. Check executable, profile, display and managed policy');
+    const launchReason = this.failed ? 'could not spawn browser' :
+      this.ended ? `browser exited early (code ${exitCode ?? 'unknown'})` :
+      'timed out waiting for DevTools';
+    check(this.transport, 'Launch',
+      `Browser failed to start local DevTools (${launchReason}). Check executable, profile, display and managed policy`);
     this.transport.on('disconnect', () => this.cancel());
     this.transport.on('event', (session, method, data) => {
       if (method === 'Target.detachedFromTarget') this.#sessions.get(data.sessionId)?.dispose();
@@ -171,7 +182,8 @@ export class Browser {
   async pages() {
     this.check();
     const { targetInfos } = await this.transport.send('Target.getTargets');
-    const targets=targetInfos.filter(t=>t.type==='page' && !t.url.startsWith('devtools:') && !this.#closing.has(t.targetId));
+    const targets=targetInfos.filter(t=>t.type==='page' &&
+      (!t.url || t.url==='about:blank' || /^https?:\/\//i.test(t.url)) && !this.#closing.has(t.targetId));
     const pages=await Promise.all(targets.map(async t=>{
       try {return await this.#attach(t);}
       catch (e) {

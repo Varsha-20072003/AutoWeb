@@ -50,7 +50,7 @@ def api(note, endpoint, password, data=None):
     url = f"https://aiaska.me/api/note/{note}/{endpoint}"
     req = urllib.request.Request(url, headers={
         "X-Note-Password": password, "Accept": "application/json",
-        "User-Agent": "AutoWeb/3.0.3 (Python urllib)", "Content-Type": "application/json"
+        "User-Agent": "AutoWeb/3.0.4 (Python urllib)", "Content-Type": "application/json"
     }, data=canonical(data) if data is not None else None)
     with urllib.request.build_opener(NoRedirect).open(req, timeout=30) as response:
         raw = response.read(LIMIT + 1)
@@ -60,8 +60,10 @@ def api(note, endpoint, password, data=None):
 
 def note_text(note, password):
     tabs = api(note, "data", password)["tabs"]
-    require(len(tabs) == 1, f"Expected one dedicated tab in {note}")
-    return next(iter(tabs.values()))["data"]["text"]
+    if len(tabs) == 1:
+        return next(iter(tabs.values()))["data"]["text"]
+    require("t1" in tabs, f"Expected default tab t1 in {note}")
+    return tabs["t1"]["data"]["text"]
 
 
 def part_text(note, pin, contents):
