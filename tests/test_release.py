@@ -80,3 +80,10 @@ class ReleaseTests(unittest.TestCase):
             publish.publish(self.parts, self.pin, "test")
             publish.publish(self.parts, self.pin, "test")
             self.assertEqual(content, self.parts)
+
+    def test_all_notes_checked_before_first_write(self):
+        with patch.object(setup, "note_text", side_effect=["", "", "unrelated material"]), \
+             patch.object(setup, "api") as api:
+            with self.assertRaisesRegex(ValueError, "Unexpected content"):
+                publish.publish(self.parts, self.pin, "test")
+            api.assert_not_called()

@@ -1,6 +1,7 @@
 'use strict';
 const get = id => document.getElementById(id);
 const token = location.hash.slice(1);
+history.replaceState(null,'',location.pathname);
 let revision = -1, lastStep = -1;
 function node(tag, text) {
   const item = document.createElement(tag);
@@ -23,6 +24,17 @@ async function send(command, options = {}) {
   catch (error) { get('notice').textContent = error.message; }
 }
 for (const cmd of ['run','step','pause','retry','stop','pick']) get(cmd).onclick = () => send(cmd);
+
+get('accept').onclick=()=>send('review');
+get('suggest').onclick=()=>send('suggest',{index:lastStep,value:get('query').value});
+get('export').onclick=async()=>{
+  const data=await request('/workflow');
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+  link.download='reviewed-workflow.json';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};
 
 function variables(items) {
   if (get('variables').dataset.state === JSON.stringify(items)) return;
@@ -57,14 +69,28 @@ function render(state) {
   get('progress').textContent = index+' / '+steps.length;
   get('meter').max = steps.length;
   get('meter').value = index;
-  get('run').disabled = get('step').disabled = !active;
+  get('run').disabled = get('step').disabled = !active || !!state.skipped;
+  get('review').hidden = !state.skipped;
+  get('omitted').textContent = state.skipped+' interactions omitted. Check the recorded steps before replay.';
+  get('repair').hidden = !index || !(status==='paused' || state.canRetry);
+  const choices = state.locator ? [{css:state.locator,score:'Picked'},...state.repairs] : state.repairs;
+  get('choices').replaceChildren(...choices.map(({css,score})=>{
+    const button=node('button',score+' · Use '+css);
+    button.onclick=()=>send('repair',{index,value:css});
+    return button;
+  }));
   get('pause').disabled = status !== 'running';
   get('pick').disabled = !index || !['paused','error'].includes(status);
-  get('stop').disabled = ['complete','stopped'].includes(status);
+  get('stop').disabled = status==='stopped';
   get('retry').hidden = !(status === 'error' && state.canRetry);
-  get('caption').textContent = state.locator ? 'PICKED SELECTOR' : 'CURRENT TARGET';
-  get('target').textContent = state.locator || steps[index]?.css || '—';
-  variables(state.variables);
+  get('caption').textContent = 'CURRENT TARGET';
+  get('target').textContent = steps[index]?.css || '—';
+  if (status==='stopped') {
+    get('variables').replaceChildren();
+    get('query').value='';
+    get('export').disabled=true;
+  } else variables(state.variables);
+  if (!state.images.length) document.querySelector('img').removeAttribute('src');
   get('steps').replaceChildren(...steps.map((step,i) => {
     const row = document.createElement('div');
     row.className = 'row' + (index===i ? ' current' : '');
@@ -98,9 +124,12 @@ function render(state) {
 async function refresh() {
   try {
     render(await request('/state'));
-    setTimeout(refresh,350);
+    if (get('status').dataset.state!=='stopped') setTimeout(refresh,350);
   } catch {
+    if (get('status').dataset.state==='stopped') return;
     get('status').textContent = 'Offline';
+    document.querySelector('img').removeAttribute('src');
+    get('variables').replaceChildren();
     get('notice').textContent = 'Session unavailable. Open the full URL printed by the CLI.';
     for (const button of document.querySelectorAll('button')) button.disabled = true;
   }

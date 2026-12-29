@@ -15,7 +15,7 @@ export async function fixture() {
       res.setHeader('Content-Disposition', 'attachment; filename="file.txt"');
       return res.end('report');
     }
-    if (!['/','/demo.html','/autoweb.js'].includes(path)) { res.writeHead(404); return res.end(); }
+    if (!['/','/demo.html','/autoweb.js','/cancel.html'].includes(path)) { res.writeHead(404); return res.end(); }
     res.setHeader('content-type', path.endsWith('.js') ? 'text/javascript' : 'text/html');
     res.end(readFileSync(new URL('./site' + (path === '/' ? '/index.html' : path), import.meta.url)));
   });

@@ -6,13 +6,13 @@ from .common import Remote, Scope, options
 
 class _Calls(Remote):
     async def _call(self, method, *args):
-        return await asyncio.wrap_future(self._send(method, *args))
+        return await self._bridge.wait(self._send(method, *args))
 
 
 class AsyncLocator(_Calls):
 
-    async def click(self, *, approval: str | None = None, timeout: int | None = None) -> None:
-        return await self._call("click", dict(approval=approval, timeout=timeout))
+    async def click(self, *, approval: str | None = None, timeout: int | None = None, expect=None) -> None:
+        return await self._call("click", dict(approval=approval, timeout=timeout, expect=expect))
 
     async def double_click(self, *, approval: str | None = None, timeout: int | None = None) -> None:
         return await self._call("doubleClick", dict(approval=approval, timeout=timeout))
@@ -26,23 +26,23 @@ class AsyncLocator(_Calls):
     async def scroll(self, *, approval: str | None = None, timeout: int | None = None) -> None:
         return await self._call("scroll", dict(approval=approval, timeout=timeout))
 
-    async def clear(self, *, approval: str | None = None, timeout: int | None = None) -> None:
-        return await self._call("clear", dict(approval=approval, timeout=timeout))
+    async def clear(self, *, approval: str | None = None, timeout: int | None = None, expect=None, verify=True) -> None:
+        return await self._call("clear", dict(approval=approval, timeout=timeout, expect=expect, verify=verify))
 
-    async def check(self, *, approval: str | None = None, timeout: int | None = None) -> None:
-        return await self._call("check", dict(approval=approval, timeout=timeout))
+    async def check(self, *, approval: str | None = None, timeout: int | None = None, expect=None, verify=True) -> None:
+        return await self._call("check", dict(approval=approval, timeout=timeout, expect=expect, verify=verify))
 
-    async def uncheck(self, *, approval: str | None = None, timeout: int | None = None) -> None:
-        return await self._call("uncheck", dict(approval=approval, timeout=timeout))
+    async def uncheck(self, *, approval: str | None = None, timeout: int | None = None, expect=None, verify=True) -> None:
+        return await self._call("uncheck", dict(approval=approval, timeout=timeout, expect=expect, verify=verify))
 
-    async def fill(self, value: str, *, approval: str | None = None, timeout: int | None = None) -> None:
-        return await self._call("fill", value, dict(approval=approval, timeout=timeout))
+    async def fill(self, value: str, *, approval: str | None = None, timeout: int | None = None, expect=None, verify=True) -> None:
+        return await self._call("fill", value, dict(approval=approval, timeout=timeout, expect=expect, verify=verify))
 
     async def type(self, value: str, *, approval: str | None = None, timeout: int | None = None) -> None:
         return await self._call("type", value, dict(approval=approval, timeout=timeout))
 
-    async def select(self, value: str, *, approval: str | None = None, timeout: int | None = None) -> None:
-        return await self._call("select", value, dict(approval=approval, timeout=timeout))
+    async def select(self, value: str, *, approval: str | None = None, timeout: int | None = None, expect=None, verify=True) -> None:
+        return await self._call("select", value, dict(approval=approval, timeout=timeout, expect=expect, verify=verify))
 
     async def press(self, value: str, *, approval: str | None = None, timeout: int | None = None) -> None:
         return await self._call("press", value, dict(approval=approval, timeout=timeout))
@@ -77,11 +77,11 @@ class AsyncLocator(_Calls):
     async def attribute(self, name: str) -> str | None:
         return await self._call("attribute", name)
 
-    async def screenshot(self, name: str) -> str | None:
-        return await self._call("screenshot", name)
+    async def screenshot(self, name: str, *, approval=None) -> str | None:
+        return await self._call("screenshot", name, dict(approval=approval))
 
-    async def collect(self, next_button=None, limit=20, checkpoint=None) -> list[dict]:
-        return await self._call("collect", dict(next=next_button._spec if next_button else None, limit=limit, checkpoint=checkpoint))
+    async def collect(self, next_button=None, limit=20, checkpoint=None, approval=None) -> list[dict]:
+        return await self._call("collect", dict(next=next_button._spec if next_button else None, limit=limit, checkpoint=checkpoint, approval=approval))
 
 
 class AsyncPage(Scope[AsyncLocator], _Calls):
@@ -94,9 +94,12 @@ class AsyncPage(Scope[AsyncLocator], _Calls):
         return await self._call("extract", fields, dict(root=root))
 
     async def harvest(self, *, table=None, root=None, fields=None, next=None, scroll=None,
-                  limit=20, key=None, settle=350) -> list[dict]:
+                  limit=20, key=None, settle=350, columns=None, required=(), expected_rows=None,
+                  report=False, validate=False, approval=None) -> list[dict] | dict:
         return await self._call("harvest", dict(table=table, root=root, fields=fields, next=next,
-                                            scroll=scroll, limit=limit, key=key, settle=settle))
+                                            scroll=scroll, limit=limit, key=key, settle=settle,
+                                            columns=columns, required=required, expectedRows=expected_rows,
+                                            report=report, validate=validate, approval=approval))
 
     async def record(self):
         """Start a visible recording on this tab. Field values are always placeholders."""
@@ -142,17 +145,26 @@ class AsyncPage(Scope[AsyncLocator], _Calls):
     async def pick(self, timeout=60000) -> list | None:
         return await self._call("pick", timeout)
 
-    async def screenshot(self, name: str) -> str | None:
-        return await self._call("screenshot", name)
+    async def screenshot(self, name: str, *, approval=None) -> str | None:
+        return await self._call("screenshot", name, dict(approval=approval))
 
-    async def dialog(self, accept=False, prompt_text='') -> None:
-        return await self._call("dialog", accept, prompt_text)
+    async def dialog(self, accept=False, prompt_text='', *, approval=None) -> None:
+        return await self._call("dialog", accept, prompt_text, dict(approval=approval))
 
     async def scroll_by(self, pixels: int) -> None:
         return await self._call("scrollBy", pixels)
 
     async def suggest(self, text: str) -> list:
         return await self._call("suggest", text)
+
+    async def wait_until(self, condition, timeout=None):
+        """Wait for every specified condition within one deadline."""
+        return await self._call("waitUntil", condition, dict(timeout=timeout))
+
+    @property
+    def wait(self):
+        from .common import Waits
+        return Waits(self)
 
     async def wait_for(self, selector: str, timeout=None) -> None:
         return await self._call("waitFor", selector, dict(timeout=timeout))
@@ -163,26 +175,26 @@ class AsyncPage(Scope[AsyncLocator], _Calls):
     async def download(self, trigger, name, timeout=None, approval=None) -> str | None:
         return await self._call("download", trigger._spec, name, dict(timeout=timeout, approval=approval))
 
-    async def wait_for_request(self, part: str, *, method=None, status=None, timeout=None, trigger=None) -> dict:
-        return await self._call("waitForRequest", part, dict(method=method, status=status, timeout=timeout, trigger=trigger._spec if trigger else None))
+    async def wait_for_request(self, part: str, *, method=None, status=None, timeout=None, trigger=None, approval=None) -> dict:
+        return await self._call("waitForRequest", part, dict(method=method, status=status, timeout=timeout, approval=approval, trigger=trigger._spec if trigger else None))
 
-    async def wait_for_response(self, part: str, *, method=None, status=None, timeout=None, trigger=None) -> dict:
-        return await self._call("waitForResponse", part, dict(method=method, status=status, timeout=timeout, trigger=trigger._spec if trigger else None))
+    async def wait_for_response(self, part: str, *, method=None, status=None, timeout=None, trigger=None, approval=None) -> dict:
+        return await self._call("waitForResponse", part, dict(method=method, status=status, timeout=timeout, approval=approval, trigger=trigger._spec if trigger else None))
 
 
 class AsyncBrowser:
     """Use async with to open and clean up an owned browser. Timeouts are in milliseconds."""
     def __init__(self, browser="edge", *, profile="default", headless=False,
                  executable=None, timeout=10000, origins=None, approvals=None,
-                 upload_dir=None, download_dir=None, artifact_dir=None, dry_run=False, log=False):
+                 upload_dir=None, download_dir=None, artifact_dir=None, dry_run=False, log=False, strict=False):
         self.options = options(browser, profile, headless, executable, timeout, origins,
-                               approvals, upload_dir, download_dir, artifact_dir, dry_run, log)
+                               approvals, upload_dir, download_dir, artifact_dir, dry_run, log, strict)
         self._bridge = None
 
     async def _call(self, method, *args):
         if self._bridge is None:
             raise AutoWebError("Disconnected", "Call start or use a context manager")
-        return await asyncio.wrap_future(self._bridge.send(method, args))
+        return await self._bridge.wait(self._bridge.send(method, args))
 
     async def start(self):
         if self._bridge is not None:

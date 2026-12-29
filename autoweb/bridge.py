@@ -1,4 +1,5 @@
 """Concurrent JSON lines transport to the local Node process."""
+import asyncio
 import json
 import subprocess
 import threading
@@ -8,9 +9,23 @@ from pathlib import Path
 
 
 class AutoWebError(RuntimeError):
-    def __init__(self, code, message):
+    def __init__(self, code, message, outcome=None):
+        self.outcome = outcome
         super().__init__(message)
         self.code = code
+
+
+def _validate_numbers(value):
+    if isinstance(value, (int, float)) and abs(value) > 2**53 - 1:
+        raise AutoWebError("Precision", "Use strings for large integers and exact decimals")
+    if isinstance(value, dict):
+        if any(not isinstance(k, str) for k in value):
+            raise AutoWebError("Checkpoint", "Checkpoint object keys must be strings")
+        value = value.values()
+    elif not isinstance(value, (list, tuple)):
+        return
+    for child in value:
+        _validate_numbers(child)
 
 
 class Bridge:
@@ -46,6 +61,8 @@ class Bridge:
                     future.set_exception(AutoWebError("Disconnected", "Node engine exited"))
 
     def send(self, method, args=(), page_id=None, spec=None):
+        if method in ("journalOpen", "journalFinish", "recovery"):
+            _validate_numbers(args)
         with self.lock:
             if self.closed:
                 raise AutoWebError("Disconnected", "Engine closed")
@@ -53,9 +70,20 @@ class Bridge:
             data = json.dumps(dict(id=ident, method=method, args=args, pageId=page_id,
                                    spec=spec), allow_nan=False)
             future = self.pending[ident] = Future()
+            future.command_id = ident
             self.proc.stdin.write(data + "\n")
             self.proc.stdin.flush()
             return future
+
+    async def wait(self, future):
+        try:
+            return await asyncio.wrap_future(future)
+        except asyncio.CancelledError:
+            # Do not return cancellation to the caller until Node stops the pending command.
+            if not self.closed:
+                ack = self.send("cancelRequest", [future.command_id])
+                await asyncio.shield(asyncio.wrap_future(ack))
+            raise
 
     def stop(self):
         self.proc.stdin.close()

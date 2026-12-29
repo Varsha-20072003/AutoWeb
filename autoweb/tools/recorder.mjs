@@ -35,20 +35,25 @@ function observe(origin, binding) {
   function capture(event) {
     if (!event.isTrusted || !badge.isConnected || !event.target.closest) return;
     const el = event.target.closest('input,textarea,select,button,a[href],[role=button]');
-    if (!el || el.closest('[data-autoweb-private]')) return;
+    if (!el) return;
+    const skip = () => window[binding](JSON.stringify({skipped:true}));
     const hints = [el.name,el.id,el.autocomplete,el.placeholder,el.getAttribute('aria-label')].join(' ');
-    if (/pass(word|code)?|secret|token|otp|one.time|credit|cc-|card|cvc|cvv|pin|auth|login|email|user.?name/i.test(hints)) return;
-    if (el.form?.querySelector('input[type=password]')) return;
     let action;
     if (event.type === 'click') {
       if (!el.matches('button,a[href],[role=button],input[type=submit],input[type=button]')) return;
       action = 'click';
-    } else if (el.matches('select')) action = 'select';
+    } else if (el.matches('input[type=password],input[type=file],input[type=email]')) return skip();
+    else if (el.matches('select')) action = 'select';
     else if (el.matches('input[type=checkbox],input[type=radio]')) action = el.checked ? 'check' : 'uncheck';
     else if (el.matches('textarea') || ['text','number','search','url'].includes(el.type)) action = 'fill';
-    if (!action) return;
+    if (!action) return skip();
+    const tokens = hints.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[^a-z0-9]+/gi,' ');
+    if (el.closest('[data-autoweb-private]') || el.form?.querySelector('input[type=password]') ||
+        /pass(word|code)?|secret|token|otp|one.time|credit|cc-|card|cvc|cvv|auth|login|email|user.?name/i.test(hints) ||
+        /\bpin(?:code|number|\d*)\b/i.test(tokens)) return skip();
     const css = selector(el);
     if (css) window[binding](JSON.stringify({action, css}));
+    else skip();
   }
   for (const event of ['click','change']) document.addEventListener(event,capture,{capture:true,signal:controller.signal});
 }
@@ -77,11 +82,16 @@ export class Recorder {
     this.origin = origin;
     this.binding = 'aw_' + randomUUID().replaceAll('-','');
     this.flow = {version:1,url,steps:[]};
+    if (page.browser.policy.strict) this.flow.strict=true;
     this.paused = true;
   }
 
   receive({name,payload}) {
-    if (name !== this.binding || this.paused || this.flow.steps.length >= 1000) return;
+    if (name !== this.binding || this.paused) return;
+    if (this.flow.steps.length >= 1000 || JSON.parse(payload).skipped) {
+      this.flow.skipped = (this.flow.skipped ?? 0) + 1;
+      return;
+    }
     const {action,css} = JSON.parse(payload);
     const step = {action,css};
     if (['fill','select'].includes(action)) step.variable = 'field_' + (this.flow.steps.length+1);

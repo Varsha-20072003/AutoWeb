@@ -21,6 +21,8 @@ export class Policy {
   constructor(options) {
     this.origins = options.origins?.map(originOf);
     this.approvals = options.approvals ?? {};
+    this.strict = Boolean(options.strict);
+    check(!this.strict || this.origins?.length,'Options','Strict mode requires explicit origins');
     this.dryRun = Boolean(options.dryRun);
     this.uploadDir = directory(options.uploadDir);
     this.downloadDir = directory(options.downloadDir);
@@ -42,6 +44,9 @@ export class Policy {
     if (this.dryRun) {
       this.preview.push(event);
       return false;
+    }
+    if (this.strict && !['hover','scroll','scrollBy'].includes(action)) {
+      check(approval != null,'Approval','Strict mode requires a named approval');
     }
     if (approval != null) {
       const names = this.approvals[origin];

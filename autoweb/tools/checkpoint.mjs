@@ -3,104 +3,174 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, re
 import { join, resolve } from 'node:path';
 import { check } from '../engine/transport.mjs';
 
-function digest(value) {
-  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+function canonical(value) {
+  if (typeof value === 'number') {
+    check(Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value)),
+      'Precision','Use strings for large integers and exact decimals');
+  }
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object') {
+    check([Object.prototype,null].includes(Object.getPrototypeOf(value)), 'Checkpoint','Expected plain JSON data');
+    return Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])]));
+  }
+  check(value === null || ['string','boolean','number'].includes(typeof value),'Checkpoint','Expected JSON data');
+  return value;
 }
+const digest = value => createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
+const load = file => JSON.parse(readFileSync(file,'utf8'));
 
 function save(file, entry) {
   const temp = file + '.' + randomUUID();
   const fd = openSync(temp, 'wx', 0o600);
   try {
-    writeFileSync(fd, JSON.stringify(entry));
-    fsyncSync(fd);
-  } finally { closeSync(fd); }
-  renameSync(temp, file);
+    try {
+      writeFileSync(fd, JSON.stringify(entry));
+      fsyncSync(fd);
+    } finally { closeSync(fd); }
+    renameSync(temp, file);
+  } finally { if (existsSync(temp)) unlinkSync(temp); }
 }
 
-// One directory per workflow. Only an explicit read-only declaration allows replay.
+function lock(dir) {
+  const file = join(dir,'.owner');
+  if (existsSync(file)) {
+    const pid = Number(readFileSync(file,'ascii'));
+    check(Number.isSafeInteger(pid) && pid>0,'Checkpoint','Invalid checkpoint lock');
+    let stale=false;
+    try { process.kill(pid,0); } catch (e) { stale = e.code === 'ESRCH'; }
+    check(stale,'Checkpoint','Another process owns this batch');
+    unlinkSync(file);
+  }
+  writeFileSync(file,String(process.pid),{flag:'wx',mode:0o600});
+  return () => unlinkSync(file);
+}
+
+function metadata(file) {
+  const meta = load(file);
+  check(meta.version===2 && meta.mode==='live','Checkpoint',
+    'Legacy checkpoint may contain previews. Reconcile prior results before choosing a new directory');
+  return meta;
+}
+
 export class Journal {
-  constructor(items, {checkpoint, key, revision='1', readOnly=false}) {
+  constructor(items, {checkpoint, key, revision='1', readOnly=false}, preview=false) {
     check(typeof checkpoint === 'string' && checkpoint && typeof key === 'string' && key &&
-      typeof readOnly === 'boolean', 'Checkpoint', 'Supply a checkpoint directory and unique key field');
+      typeof readOnly === 'boolean' && typeof revision==='string' && revision,
+      'Checkpoint','Supply a checkpoint directory, revision and unique key field');
     this.readOnly = readOnly;
-    this.dir = resolve(checkpoint);
-    mkdirSync(this.dir, {recursive:true, mode:0o700});
-    this.lock = join(this.dir, '.owner');
-    if (existsSync(this.lock)) {
-      const pid = Number(readFileSync(this.lock, 'ascii'));
-      check(Number.isSafeInteger(pid) && pid > 0, 'Checkpoint', 'Invalid checkpoint lock');
-      let stale = false;
-      try { process.kill(pid,0); } catch (err) { stale = err.code === 'ESRCH'; }
-      check(stale, 'Checkpoint', 'Another process owns this batch');
-      unlinkSync(this.lock);
+    this.preview = preview;
+    const dir = resolve(checkpoint);
+    const keys = new Set();
+    this.pending = [];
+    this.results = Array(items.length).fill(null);
+    this.entries = items.map(item=>{
+      const id = item?.[key];
+      check((typeof id === 'string' && id || Number.isSafeInteger(id)) && !keys.has(id),
+        'Checkpoint','Every row needs a unique, nonempty string or integer ID');
+      keys.add(id);
+      const token = digest(id);
+      return {token, file:join(dir,token+'.json'), input:digest(item)};
+    });
+    if (preview) {
+      this.pending = items.map((_,i)=>i);
+      return;
     }
-    writeFileSync(this.lock, String(process.pid), {flag:'wx',mode:0o600});
+    mkdirSync(dir,{recursive:true,mode:0o700});
+    this.unlock = lock(dir);
     try {
-      const config = join(this.dir,'batch.json');
-      const meta = {version:1,key,revision,readOnly};
-      if (existsSync(config)) {
-        check(readFileSync(config,'utf8') === JSON.stringify(meta),'Checkpoint','Batch settings changed. Choose a new directory');
-      } else save(config,meta);
-      const keys = new Set();
-      this.pending = [];
-      this.results = Array(items.length).fill(null);
-      this.entries = items.map((item,index) => {
-        const id = item?.[key];
-        check((typeof id === 'string' && id || Number.isSafeInteger(id)) && !keys.has(id),
-          'Checkpoint','Every row needs a unique, nonempty string or integer ID');
-        keys.add(id);
-        const file = join(this.dir,digest(id)+'.json');
-        const input = digest(item);
+      const config = join(dir,'batch.json');
+      const meta = existsSync(config) ? metadata(config) : {version:2,mode:'live',key,revision,readOnly,records:[]};
+      check(meta.key===key && meta.revision===revision && meta.readOnly===readOnly,
+        'Checkpoint','Batch settings changed. Review the previous batch first');
+      this.entries.forEach(({file,input},index)=>{
         if (existsSync(file)) {
-          const previous = JSON.parse(readFileSync(file,'utf8'));
-          check(previous.input === input,'Checkpoint','Input changed for a saved ID. Review the record before continuing');
-          if (previous.state === 'done') {
-            this.results[index] = {ok:true,value:previous.value,resumed:true};
-          } else if (!readOnly) {
-            this.results[index] = {ok:false,error:'ReviewRequired',previous:previous.error ?? 'Interrupted'};
+          const previous = load(file);
+          check(previous.input===input,'Checkpoint','Input changed for a saved ID. Review the record before continuing');
+          if (previous.state==='done') this.results[index]={ok:true,value:previous.value,resumed:true};
+          else if (!readOnly && previous.state!=='prevented') {
+            this.results[index]={ok:false,error:'ReviewRequired',previous:previous.error ?? 'Interrupted'};
           }
         }
         if (!this.results[index]) this.pending.push(index);
-        return {file,input};
       });
-    } catch (error) {
-      this.close();
-      throw error;
-    }
+      meta.records=[...new Set([...meta.records,...this.entries.map(e=>e.token)])];
+      save(config,meta);
+    } catch (error) { this.close(); throw error; }
   }
 
   begin(index) {
-    const {file,input} = this.entries[index];
-    const started = {input,state:'started'};
-    if (this.readOnly) save(file,started);
+    if (this.preview) return;
+    const entry = this.entries[index];
+    const {file,input} = entry;
+    const prior = existsSync(file) ? load(file) : null;
+    if (prior) check(this.readOnly || prior.state==='prevented','Checkpoint','Record already claimed');
+    entry.history = prior?.history ?? [];
+    const started = {input,state:'started',history:entry.history};
+    if (prior) save(file,started);
     else {
-      // An exclusive claim also prevents duplicate writes across racing restarts.
-      const fd = openSync(file, 'wx', 0o600);
+      const fd = openSync(file,'wx',0o600);
       try { writeFileSync(fd,JSON.stringify(started)); fsyncSync(fd); }
       finally { closeSync(fd); }
     }
+    entry.started = true;
   }
 
   finish(index, result) {
-    const {file,input} = this.entries[index];
-    save(file, result.ok ? {input,state:'done',value:result.value} : {input,state:'failed',error:result.error});
+    const {file,input,history,started} = this.entries[index];
+    if (started) {
+      const entry = result.ok ? {state:'done',value:canonical(result.value ?? null)} :
+        {state:'failed',error:result.error};
+      save(file,{input,history,...entry});
+    }
     this.results[index] = result;
   }
 
-  close() {
-    if (this.lock) unlinkSync(this.lock);
-    this.lock = null;
-  }
+  close() { this.unlock?.(); this.unlock = undefined; }
+}
+
+// Offline review uses opaque IDs. Never execute a job while reconciling it.
+export function recovery(checkpoint, decision) {
+  const dir = resolve(checkpoint);
+  const unlock = lock(dir);
+  try {
+    const meta = metadata(join(dir,'batch.json'));
+    const counts = {pending:0,confirmed:0,review:0,retryable:0};
+    const records = [];
+    const target = decision ? digest(decision.id) : null;
+    const lookup=decision && Object.keys(decision).length===1 && Object.hasOwn(decision,'id');
+    if (decision) check(meta.records.includes(target),'Review','Unknown record ID');
+    if (decision && !lookup) {
+      check(['confirmed','prevented'].includes(decision.outcome) &&
+        typeof decision.receipt==='string' && decision.receipt.trim() && decision.receipt.length<=128,
+        'Review','Supply a known ID, confirmed or prevented, and a short reference');
+    }
+    for (const token of meta.records) {
+      check(/^[a-f0-9]{64}$/.test(token),'Checkpoint','Invalid checkpoint reference');
+      const file = join(dir,token+'.json');
+      const entry = existsSync(file) ? load(file) : {state:'pending'};
+      if (target===token && !lookup) {
+        check(['started','failed'].includes(entry.state),'Review','Only uncertain or failed records can be reconciled');
+        entry.history.push({outcome:decision.outcome,receipt:decision.receipt,at:new Date().toISOString()});
+        entry.state = decision.outcome==='confirmed' ? 'done' : 'prevented';
+        if (entry.state==='done') entry.value=canonical(decision.value ?? null);
+        save(file,entry);
+      }
+      const status = entry.state==='done' ? 'confirmed' : entry.state==='pending' ? 'pending' :
+        entry.state==='prevented' || meta.readOnly ? 'retryable' : 'review';
+      counts[status]++;
+      if (!lookup || target===token) records.push({token,status});
+    }
+    return {revision:meta.revision,counts,records};
+  } finally { unlock(); }
 }
 
 export async function batch(browser, items, job, options) {
-  const journal = new Journal(items, options);
+  const journal = new Journal(items, options, browser.policy.dryRun);
   try {
-    const outcomes = await browser.run(journal.pending, async (page, index, _, signal) => {
+    await browser.run(journal.pending, async (page,index,_,signal)=>{
       journal.begin(index);
-      return job(page, items[index], index, signal);
-    }, {...options, onResult:(n,result) => journal.finish(journal.pending[n], result)});
-    check(outcomes.length === journal.pending.length, 'Checkpoint','Incomplete batch');
+      return job(page,items[index],index,signal);
+    }, {...options,onResult:(n,result)=>journal.finish(journal.pending[n],result)});
     return journal.results;
   } finally { journal.close(); }
 }

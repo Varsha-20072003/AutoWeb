@@ -40,7 +40,9 @@ export async function demo() {
 
 export async function studio(browser, flow, options) {
   const session = new Session(browser, flow, options);
-  const token = randomBytes(32).toString('hex');
+  const idle = options?.idleTimeout ?? 15*60*1000;
+  let lastCommand=Date.now();
+  let token = randomBytes(32).toString('hex');
   const {server,origin} = await listen(async (req,res) => {
     res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     res.setHeader('Cache-Control','no-store');
@@ -58,7 +60,8 @@ export async function studio(browser, flow, options) {
         res.setHeader('Content-Type',type+'; charset=utf-8');
         return res.end(await readFile(new URL(file,import.meta.url)));
       }
-      if (req.headers.authorization !== 'Bearer '+token) return end(403,{});
+      if (!token || req.headers.authorization !== 'Bearer '+token) return end(403,{});
+      if (req.method==='GET' && req.url === '/workflow') return end(200,session.exportFlow());
       if (req.method==='GET' && req.url === '/state') return end(200,session.state());
       if (req.method==='GET' && req.url.startsWith('/image/'))
         return end(200,{data:session.images.get(Number(req.url.slice(7)))});
@@ -69,9 +72,25 @@ export async function studio(browser, flow, options) {
         body += part;
         if (body.length > 16384) return end(413,{});
       }
-      await session.command(JSON.parse(body));
+      lastCommand=Date.now();
+      const action=JSON.parse(body);
+      await session.command(action);
+      if (action.command==='stop') token=null;
       end(200,session.state());
     } catch (e) { end(400,{error:e.code || 'Invalid request'}); }
+  });
+  const expiry=setInterval(()=>{
+    if (session.status==='running') lastCommand=Date.now();
+    if (Date.now()-lastCommand>=idle) {
+      token=null;
+      server.close();
+    }
+  }, Math.min(idle,30000));
+  expiry.unref();
+  server.once('close',()=>{
+    clearInterval(expiry);
+    token=null;
+    session.command({command:'stop'}).catch(()=>{});
   });
   return {server,session,url:origin+'/#'+token};
 }

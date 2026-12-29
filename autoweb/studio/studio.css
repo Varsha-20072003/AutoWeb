@@ -44,3 +44,8 @@ footer,.detail p{font-size:13px;color:var(--muted);padding:14px 20px}
 time{margin-right:20px;color:#95aea3}
 @media(max-width:760px){.workspace{grid-template-columns:100%}main{margin:20px auto}.heading{gap:14px}nav{gap:5px;flex-wrap:wrap}button{padding:8px 11px}.row{gap:6px;padding-right:10px}.connection{font-size:12px}.brand{gap:6px}.bar{padding:10px 14px}}
 nav svg{vertical-align:-3px;margin-right:3px}
+#repair,#review{margin-bottom:14px}
+#choices button,#export,#accept{font-size:13px;padding:6px 10px;overflow-wrap:anywhere}
+#choices button{margin:5px 5px 0 0;text-align:left}
+#export{display:block;margin-bottom:16px}
+#review p{padding:0 0 8px;color:#9d4814}

@@ -1,4 +1,5 @@
-import { setTimeout as delay } from 'node:timers/promises';
+import { mapper } from './data.mjs';
+import { pause } from '../engine/operation.mjs';
 import { check } from '../engine/transport.mjs';
 
 function readFields(fields, selector, origin) {
@@ -30,6 +31,7 @@ function grid(selector, origin) {
   if (location.origin !== origin) return {error:'Page changed origin'};
   const visible = el => el.checkVisibility({visibilityProperty:true, opacityProperty:true});
   const candidates = [...document.querySelectorAll(selector || 'table,[role=table],[role=grid]')].filter(visible);
+  if (!candidates.length) return {wait:true};
   if (candidates.length !== 1) return {error:'Expected one visible table or grid. Supply a unique table selector'};
   const el = candidates[0];
   const rows = el.rows ? [...el.rows] : [...el.querySelectorAll('[role=row]')];
@@ -69,44 +71,76 @@ function advance(selector) {
   return {top:el.scrollTop, end:el.scrollTop+el.clientHeight>=el.scrollHeight-1};
 }
 
-export async function harvest(page, {table, root, fields, next, scroll, key, limit=20, settle=350} = {}) {
+export async function harvest(page, {table, root, fields, next, scroll, key, limit=20, settle=350,
+  expectedRows, columns, required, report=false, validate=false, approval} = {}) {
   check(Number.isInteger(limit) && limit>0 && limit<=10000 && settle>0 && settle<=60000,
     'Options','Choose a positive page limit and settling time');
   check(!(next && scroll) && (!fields || root), 'Options','Choose next or scroll. Supply root for field extraction');
+  check(expectedRows==null || Number.isSafeInteger(expectedRows) && expectedRows>=0,'Options','Invalid expected count');
+  const project=mapper(columns,required);
   const origin = await page.origin();
-  if (!fields) await page.waitFor(table || 'table,[role=table],[role=grid]');
+
   async function snapshot() {
     if (fields) return extract(page, fields, root);
-    const result = await page.evaluate(grid, [table, origin]);
+    let result;
+    await page.until(async()=>{
+      result = await page.evaluate(grid, [table, origin]);
+      return !result.wait;
+    });
     check(!result.error, 'Table', result.error);
     return result.value;
   }
   const records = new Map();
+  const summary = {pages:0,sourceRows:0,collected:0,duplicates:0,conflicts:0,missing:0,stop:'end',complete:false};
   let batch = await snapshot();
   for (let i=0; i<limit; i++) {
-    for (const row of batch) {
-      check(!key || Object.hasOwn(row,key) && row[key] != null, 'Table','Missing unique key');
-      const id = JSON.stringify(key ? row[key] : row);
-      if (!records.has(id)) records.set(id,row);
+    summary.pages++;
+    summary.sourceRows+=batch.length;
+    for (const source of batch) {
+      const id=key ? source[key] : source;
+      check(!key || Object.hasOwn(source,key) &&
+        (typeof id==='string' && id.trim() || Number.isSafeInteger(id)), 'Table','Missing or invalid unique key');
+      const {row,missing}=project(source);
+      summary.missing+=missing;
+      const token=JSON.stringify(id);
+      if (records.has(token)) {
+        summary.duplicates++;
+        if (JSON.stringify(records.get(token))!==JSON.stringify(row)) summary.conflicts++;
+      } else records.set(token,row);
     }
-    if (i+1 === limit || page.browser.policy.dryRun) break;
+    if (!next && !scroll) break;
+    const button = next && page.locator(next);
+    if (button && (!await button.count() || await button.attribute('disabled') !== null ||
+        await button.attribute('aria-disabled') === 'true')) break;
+    if (page.browser.policy.dryRun) { summary.stop='preview'; break; }
+    if (i+1 === limit) { summary.stop='limit'; break; }
     const last = JSON.stringify(batch);
+    check(await page.origin() === origin, 'Origin','Page changed during extraction');
     if (next) {
-      const button = page.locator(next);
-      if (!await button.count() || await button.attribute('disabled') !== null || await button.attribute('aria-disabled') === 'true') break;
-      await button.click();
-      await page.until(async () => {
-        batch = await snapshot();
-        return batch.length && JSON.stringify(batch) !== last;
-      });
-    } else if (scroll) {
-      check(await page.origin() === origin, 'Origin', 'Page changed during scroll');
+      await button.click({approval});
+      try {
+        await page.until(async () => {
+          batch = await snapshot();
+          return batch.length && JSON.stringify(batch) !== last;
+        });
+      } catch (error) {
+        if (error.code!=='Timeout' || !report || validate || expectedRows!=null) throw error;
+        summary.stop='timeout';
+        break;
+      }
+    } else {
       const position = await page.evaluate(advance,[scroll]);
       check(position, 'Table','Scroll container was not found');
-      await delay(settle, null, {signal:page.signal});
+      await pause(settle,page.signal);
       batch = await snapshot();
       if (position.end && JSON.stringify(batch) === last) break;
-    } else break;
+    }
   }
-  return [...records.values()];
+  summary.collected=records.size;
+  summary.complete=summary.stop==='end' && !summary.missing && !summary.conflicts &&
+    (expectedRows==null || expectedRows===summary.collected);
+  check(expectedRows==null || summary.complete,'Incomplete','Unexpected row count, conflicting values or early stop');
+  check(!validate || summary.complete && !summary.duplicates,'Incomplete','Incomplete or duplicate records');
+  const rows=[...records.values()];
+  return report ? {rows,summary} : rows;
 }

@@ -23,6 +23,7 @@ test('local Studio controls a real target tab',async t=>{
   const ui=await controller.newPage();
   await ui.goto(url);
   await ui.waitFor('#var-product');
+  assert.equal(new URL(await ui.url()).hash,'');
   await ui.locator('#var-product').fill('Desk lamp');
   await ui.text('Set').click();
   await ui.waitFor('[placeholder="••••••••"]');
@@ -34,7 +35,7 @@ test('local Studio controls a real target tab',async t=>{
   if (process.env.AW_VIEW) {
     await ui.activate();
     await ui.send('Emulation.setDeviceMetricsOverride',{width:1350,height:951,deviceScaleFactor:1,mobile:false});
-    await ui.screenshot('studio.png');
+    await assert.rejects(ui.screenshot('studio.png'),{code:'Capture'});
   }
   await ui.locator('#step').click();
   await ui.until(()=>ui.locator('#progress').text().then(s=>s.startsWith('4 /')));
@@ -46,6 +47,10 @@ test('local Studio controls a real target tab',async t=>{
   assert.equal(session.inputs.size,0);
   await ui.locator('#images button:first-child').click();
   await ui.waitFor('img');
+  await ui.locator('#stop').click();
+  await ui.waitFor('#status[data-state=stopped]');
+  assert.equal(session.images.size,0);
+  assert.equal((await fetch(root.origin+'/state',{headers:{Authorization:headers.Authorization}})).status,403);
 });
 
 test('rejects execution of arbitrary instructions and never retries failed clicks',async()=>{

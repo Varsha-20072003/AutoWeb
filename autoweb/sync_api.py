@@ -12,8 +12,8 @@ class _Calls(Remote):
 
 class Locator(_Calls):
 
-    def click(self, *, approval: str | None = None, timeout: int | None = None) -> None:
-        return self._call("click", dict(approval=approval, timeout=timeout))
+    def click(self, *, approval: str | None = None, timeout: int | None = None, expect=None) -> None:
+        return self._call("click", dict(approval=approval, timeout=timeout, expect=expect))
 
     def double_click(self, *, approval: str | None = None, timeout: int | None = None) -> None:
         return self._call("doubleClick", dict(approval=approval, timeout=timeout))
@@ -27,23 +27,23 @@ class Locator(_Calls):
     def scroll(self, *, approval: str | None = None, timeout: int | None = None) -> None:
         return self._call("scroll", dict(approval=approval, timeout=timeout))
 
-    def clear(self, *, approval: str | None = None, timeout: int | None = None) -> None:
-        return self._call("clear", dict(approval=approval, timeout=timeout))
+    def clear(self, *, approval: str | None = None, timeout: int | None = None, expect=None, verify=True) -> None:
+        return self._call("clear", dict(approval=approval, timeout=timeout, expect=expect, verify=verify))
 
-    def check(self, *, approval: str | None = None, timeout: int | None = None) -> None:
-        return self._call("check", dict(approval=approval, timeout=timeout))
+    def check(self, *, approval: str | None = None, timeout: int | None = None, expect=None, verify=True) -> None:
+        return self._call("check", dict(approval=approval, timeout=timeout, expect=expect, verify=verify))
 
-    def uncheck(self, *, approval: str | None = None, timeout: int | None = None) -> None:
-        return self._call("uncheck", dict(approval=approval, timeout=timeout))
+    def uncheck(self, *, approval: str | None = None, timeout: int | None = None, expect=None, verify=True) -> None:
+        return self._call("uncheck", dict(approval=approval, timeout=timeout, expect=expect, verify=verify))
 
-    def fill(self, value: str, *, approval: str | None = None, timeout: int | None = None) -> None:
-        return self._call("fill", value, dict(approval=approval, timeout=timeout))
+    def fill(self, value: str, *, approval: str | None = None, timeout: int | None = None, expect=None, verify=True) -> None:
+        return self._call("fill", value, dict(approval=approval, timeout=timeout, expect=expect, verify=verify))
 
     def type(self, value: str, *, approval: str | None = None, timeout: int | None = None) -> None:
         return self._call("type", value, dict(approval=approval, timeout=timeout))
 
-    def select(self, value: str, *, approval: str | None = None, timeout: int | None = None) -> None:
-        return self._call("select", value, dict(approval=approval, timeout=timeout))
+    def select(self, value: str, *, approval: str | None = None, timeout: int | None = None, expect=None, verify=True) -> None:
+        return self._call("select", value, dict(approval=approval, timeout=timeout, expect=expect, verify=verify))
 
     def press(self, value: str, *, approval: str | None = None, timeout: int | None = None) -> None:
         return self._call("press", value, dict(approval=approval, timeout=timeout))
@@ -78,11 +78,11 @@ class Locator(_Calls):
     def attribute(self, name: str) -> str | None:
         return self._call("attribute", name)
 
-    def screenshot(self, name: str) -> str | None:
-        return self._call("screenshot", name)
+    def screenshot(self, name: str, *, approval=None) -> str | None:
+        return self._call("screenshot", name, dict(approval=approval))
 
-    def collect(self, next_button=None, limit=20, checkpoint=None) -> list[dict]:
-        return self._call("collect", dict(next=next_button._spec if next_button else None, limit=limit, checkpoint=checkpoint))
+    def collect(self, next_button=None, limit=20, checkpoint=None, approval=None) -> list[dict]:
+        return self._call("collect", dict(next=next_button._spec if next_button else None, limit=limit, checkpoint=checkpoint, approval=approval))
 
 
 class Page(Scope[Locator], _Calls):
@@ -95,9 +95,12 @@ class Page(Scope[Locator], _Calls):
         return self._call("extract", fields, dict(root=root))
 
     def harvest(self, *, table=None, root=None, fields=None, next=None, scroll=None,
-                  limit=20, key=None, settle=350) -> list[dict]:
+                  limit=20, key=None, settle=350, columns=None, required=(), expected_rows=None,
+                  report=False, validate=False, approval=None) -> list[dict] | dict:
         return self._call("harvest", dict(table=table, root=root, fields=fields, next=next,
-                                            scroll=scroll, limit=limit, key=key, settle=settle))
+                                            scroll=scroll, limit=limit, key=key, settle=settle,
+                                            columns=columns, required=required, expectedRows=expected_rows,
+                                            report=report, validate=validate, approval=approval))
 
     def record(self):
         """Start a visible recording on this tab. Field values are always placeholders."""
@@ -143,17 +146,26 @@ class Page(Scope[Locator], _Calls):
     def pick(self, timeout=60000) -> list | None:
         return self._call("pick", timeout)
 
-    def screenshot(self, name: str) -> str | None:
-        return self._call("screenshot", name)
+    def screenshot(self, name: str, *, approval=None) -> str | None:
+        return self._call("screenshot", name, dict(approval=approval))
 
-    def dialog(self, accept=False, prompt_text='') -> None:
-        return self._call("dialog", accept, prompt_text)
+    def dialog(self, accept=False, prompt_text='', *, approval=None) -> None:
+        return self._call("dialog", accept, prompt_text, dict(approval=approval))
 
     def scroll_by(self, pixels: int) -> None:
         return self._call("scrollBy", pixels)
 
     def suggest(self, text: str) -> list:
         return self._call("suggest", text)
+
+    def wait_until(self, condition, timeout=None):
+        """Wait for every specified condition within one deadline."""
+        return self._call("waitUntil", condition, dict(timeout=timeout))
+
+    @property
+    def wait(self):
+        from .common import Waits
+        return Waits(self)
 
     def wait_for(self, selector: str, timeout=None) -> None:
         return self._call("waitFor", selector, dict(timeout=timeout))
@@ -164,20 +176,20 @@ class Page(Scope[Locator], _Calls):
     def download(self, trigger, name, timeout=None, approval=None) -> str | None:
         return self._call("download", trigger._spec, name, dict(timeout=timeout, approval=approval))
 
-    def wait_for_request(self, part: str, *, method=None, status=None, timeout=None, trigger=None) -> dict:
-        return self._call("waitForRequest", part, dict(method=method, status=status, timeout=timeout, trigger=trigger._spec if trigger else None))
+    def wait_for_request(self, part: str, *, method=None, status=None, timeout=None, trigger=None, approval=None) -> dict:
+        return self._call("waitForRequest", part, dict(method=method, status=status, timeout=timeout, approval=approval, trigger=trigger._spec if trigger else None))
 
-    def wait_for_response(self, part: str, *, method=None, status=None, timeout=None, trigger=None) -> dict:
-        return self._call("waitForResponse", part, dict(method=method, status=status, timeout=timeout, trigger=trigger._spec if trigger else None))
+    def wait_for_response(self, part: str, *, method=None, status=None, timeout=None, trigger=None, approval=None) -> dict:
+        return self._call("waitForResponse", part, dict(method=method, status=status, timeout=timeout, approval=approval, trigger=trigger._spec if trigger else None))
 
 
 class Browser:
     """Use with to open and clean up an owned browser. Timeouts are in milliseconds."""
     def __init__(self, browser="edge", *, profile="default", headless=False,
                  executable=None, timeout=10000, origins=None, approvals=None,
-                 upload_dir=None, download_dir=None, artifact_dir=None, dry_run=False, log=False):
+                 upload_dir=None, download_dir=None, artifact_dir=None, dry_run=False, log=False, strict=False):
         self.options = options(browser, profile, headless, executable, timeout, origins,
-                               approvals, upload_dir, download_dir, artifact_dir, dry_run, log)
+                               approvals, upload_dir, download_dir, artifact_dir, dry_run, log, strict)
         self._bridge = None
 
     def _call(self, method, *args):

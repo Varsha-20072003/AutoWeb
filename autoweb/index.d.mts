@@ -1,5 +1,12 @@
 export type BrowserName = 'chrome' | 'edge' | 'chromium';
-export interface Action { timeout?: number; approval?: string }
+export type Condition = string | {
+  text?: string; url?: string; ready?: true; stable?: number; idle?: number;
+  visible?: string; hidden?: string; enabled?: string;
+  value?: {css:string; is:string}; checked?: {css:string; is:boolean}; table?: {css:string; rows:number};
+};
+export interface Action {
+  timeout?: number; approval?: string; signal?: AbortSignal; expect?: Condition; verify?: boolean
+}
 export interface LogEntry { action: string; origin: string; dryRun: boolean }
 export interface Options {
   browser?: BrowserName;
@@ -10,6 +17,7 @@ export interface Options {
   timeout?: number;
   launchTimeout?: number;
   origins?: string[];
+  strict?: boolean;
   approvals?: Record<string, string[]>;
   uploadDir?: string;
   downloadDir?: string;
@@ -19,7 +27,7 @@ export interface Options {
 }
 export interface JobOptions { workers?: number; interval?: number; timeout?: number; signal?: AbortSignal }
 export type Outcome<T> = {ok: true; value: T} | {ok: false; error: string};
-export class AutoWebError extends Error { code: string }
+export class AutoWebError extends Error { code: string; outcome?: 'unknown'|'prevented' }
 export function detect(): Record<BrowserName, string | undefined>;
 export class Browser {
   private constructor();
@@ -48,7 +56,7 @@ export interface Scope {
   attr(name: string, value: string): Locator;
   table(css: string): Locator;
 }
-export interface NetworkOptions { method?: string; status?: number; trigger?: Locator; timeout?: number }
+export interface NetworkOptions extends Pick<Action,"approval"|"signal"> { method?: string; status?: number; trigger?: Locator; timeout?: number }
 export interface NetworkEvent { kind: string; method?: string; dryRun?: boolean; status?: number; ms?: number }
 export interface Page extends Scope {
   readonly id: string;
@@ -59,6 +67,7 @@ export interface Page extends Scope {
   back(): Promise<void>;
   forward(): Promise<void>;
   reload(): Promise<void>;
+  waitUntil(condition: Condition, options?: Pick<Action,"timeout"|"signal">): Promise<void>;
   waitFor(css: string, options?: Action): Promise<void>;
   waitForUrl(part: string, options?: Action): Promise<void>;
   waitForRequest(part: string, options?: NetworkOptions): Promise<NetworkEvent>;
@@ -66,9 +75,9 @@ export interface Page extends Scope {
   scrollBy(pixels: number): Promise<void>;
   pick(timeout?: number): Promise<{css:string; javascript:string; python:string}[] | null>;
   suggest(text: string): Promise<{css:string; score:number}[]>;
-  dialog(accept?: boolean, promptText?: string): void;
+  dialog(accept?: boolean, promptText?: string, options?: {approval?:string}): Promise<void>;
   download(trigger: Locator, name: string, options?: Action): Promise<string | undefined>;
-  screenshot(name: string): Promise<string | undefined>;
+  screenshot(name: string, options?: {approval?:string}): Promise<string | undefined>;
   activate(): Promise<unknown>;
   close(): Promise<void>;
 }
@@ -88,7 +97,7 @@ export interface Locator {
   check(options?: Action): Promise<void>;
   uncheck(options?: Action): Promise<void>;
   upload(file: string, options?: Action): Promise<void>;
-  screenshot(name: string): Promise<string | undefined>;
+  screenshot(name: string, options?: {approval?:string}): Promise<string | undefined>;
   count(): Promise<number>;
   text(): Promise<string>;
   html(): Promise<string>;
@@ -97,10 +106,25 @@ export interface Locator {
   attribute(name: string): Promise<string | null>;
   rows(): Promise<Record<string,string>[]>;
 }
-export function readData(path: string): Promise<unknown>;
-export function writeData(path: string, data: unknown): Promise<void>;
+export type Row = Record<string,unknown>;
+export interface RowOptions {
+  columns?: Record<string,string>; required?: string[]; key?: string; expectedRows?: number; safeCsv?: boolean;
+}
+export function readData(path: string, options?: {sheet?:string}): Promise<unknown>;
+export function writeData(path: string, data: unknown, options?: RowOptions): Promise<void | number>;
+export function writeWorkbook(path: string, sheets: Record<string, Row[]>): Promise<void>;
+export function readRows(path: string): AsyncGenerator<Row>;
+export function writeRows(path: string, data: Iterable<Row> | AsyncIterable<Row>, options?: RowOptions): Promise<number>;
+export interface Review {
+  revision: string;
+  counts: {pending:number; confirmed:number; review:number; retryable:number};
+  records: {token:string; status:keyof Review['counts']}[];
+}
+export function recovery(checkpoint:string, decision?: {id:string|number} | {
+  id:string|number; outcome:'confirmed'|'prevented'; receipt:string; value?:unknown;
+}): Review;
 export function collect(table: Locator, options?: {
-  next?: Locator; limit?: number; checkpoint?: string; timeout?: number
+  next?: Locator; approval?: string; limit?: number; checkpoint?: string; timeout?: number
 }): Promise<Record<string, string>[]>;
 export function windowControl(options?: {
   action?: 'probe'|'find'|'invoke'; approved?: boolean; title?: string; name?: string
@@ -110,8 +134,10 @@ export interface WorkflowStep {
   action: 'click' | 'fill' | 'select' | 'check' | 'uncheck' | 'wait' | 'text';
   css: string;
   variable?: string;
+  approval?: string;
+  expect?: string;
 }
-export interface Workflow { version: 1; url: string; steps: WorkflowStep[] }
+export interface Workflow { version: 1; url: string; strict?: boolean; skipped?: number; steps: WorkflowStep[] }
 export interface Recorder {
   pause(): Promise<void>;
   resume(): Promise<void>;
@@ -122,7 +148,14 @@ export interface Fields {
 }
 export interface Harvest {
   table?: string; root?: string; fields?: Fields; key?: string; next?: string;
-  scroll?: string | true; limit?: number; settle?: number;
+  scroll?: string | true; limit?: number; settle?: number; approval?: string;
+  required?: string[]; expectedRows?: number; columns?: Record<string,string>;
+  report?: boolean; validate?: boolean;
+}
+export interface HarvestReport {
+  rows: Row[];
+  summary: {pages:number; sourceRows:number; collected:number; duplicates:number; conflicts:number; missing:number;
+            complete:boolean; stop:'end'|'limit'|'preview'|'timeout'};
 }
 export interface BatchOptions extends JobOptions {
   checkpoint: string; key: string; revision?: string; readOnly?: boolean;
@@ -140,6 +173,8 @@ export interface Page {
   record(): Promise<Recorder>;
   extract(fields: Fields): Promise<Record<string,unknown>>;
   extract(fields: Fields, options: {root: string}): Promise<Record<string,unknown>[]>;
-  harvest(options?: Harvest): Promise<Record<string,unknown>[]>;
+  harvest(options: Harvest & {report:true}): Promise<HarvestReport>;
+  harvest(options?: Harvest & {report?:false}): Promise<Row[]>;
+  harvest(options: Harvest): Promise<HarvestReport | Row[]>;
 }
 export function generate(flow: Workflow, language?: 'python'|'javascript', browser?: BrowserName): string;

@@ -29,6 +29,13 @@
   <section class="inspector">
    <div class="bar"><h2>Inspector</h2><button id="pick" disabled>⌖ &nbsp;Pick element</button></div>
    <div class="detail"><small id="caption">CURRENT TARGET</small><pre id="target">—</pre>
+   <div id="review" hidden><p id="omitted"></p><button id="accept">I reviewed the omissions</button></div>
+   <div id="repair" hidden>
+    <small>REPAIR SELECTOR</small>
+    <div class="variable"><input id="query" placeholder="Control name" aria-label="Control name"><button id="suggest">Find</button></div>
+    <div id="choices"></div>
+   </div>
+   <button id="export">Save workflow copy</button>
    <small>VARIABLES</small><div id="variables"></div>
    <div id="snapshots" hidden><small>SNAPSHOTS</small><div id="images"></div><img alt="Target page snapshot" hidden></div>
    <p id="notice" role="alert"></p></div>

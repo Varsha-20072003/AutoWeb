@@ -43,7 +43,7 @@ def api(note, endpoint, password, data=None):
     url = f"https://aiaska.me/api/note/{note}/{endpoint}"
     req = urllib.request.Request(url, headers={
         "X-Note-Password": password, "Accept": "application/json",
-        "User-Agent": "AutoWeb/2.0.0 (Python urllib)", "Content-Type": "application/json"
+        "User-Agent": "AutoWeb/2.5.0 (Python urllib)", "Content-Type": "application/json"
     }, data=canonical(data) if data is not None else None)
     with urllib.request.build_opener(NoRedirect).open(req, timeout=30) as response:
         raw = response.read(LIMIT + 1)

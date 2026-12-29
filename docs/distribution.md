@@ -16,11 +16,11 @@ Keep workflows outside managed source files. Changes to managed files, linked pa
 
 ## Maintainers
 
-Review the Git file list, stages and working contents before publishing. The release builder uses Git-tracked paths and their current UTF-8 contents. Never stage credentials, browser profiles, work data or private notes.
+Review the Git file list, stages and working contents before publishing. Offline builds use the current UTF-8 contents of tracked paths. Publishing requires a clean commit and reads file contents from that commit. The publisher checks the three dedicated notes before appending anything. Never stage credentials, browser profiles, work data or private notes.
 
 1. Run both test suites and inspect git status.
 2. Run python tools/publish.py to create the pinned installer and three offline text parts under dist.
-3. Run python tools/publish.py --publish only for an authorized release. Enter the shared note password when prompted. Keep a single default tab per note.
+3. Commit the reviewed files and confirm the tree is clean. Run python tools/publish.py --publish only for an authorized release. Enter the shared note password when prompted. Keep a single default tab per note.
 4. Confirm all three reads and the full release hash. Distribute the installer through a separate trusted channel.
 
 The publisher stores one deterministic JSON file map with per-file hashes. Base64 preserves exact bytes through rich-text conversion. It is an encoding, not encryption. Each of autoweb1, autoweb2 and autoweb3 stores a third, marked with the release digest. The publisher uses the documented append endpoint, skips existing matching parts and never deletes earlier releases. Only a complete matching set can install. The installer reads the single default tab from each note's data endpoint. It has a 4 MiB response limit per note. Archive old releases before the notes approach that size.

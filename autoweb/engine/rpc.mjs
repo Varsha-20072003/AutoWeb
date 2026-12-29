@@ -1,12 +1,14 @@
 import { createInterface } from 'node:readline';
-import { Browser, collect } from '../index.mjs';
+import { Browser, collect, recovery } from '../index.mjs';
 import { Locator } from './locator.mjs';
 import { check } from './transport.mjs';
 
+import { operation } from './operation.mjs';
+const running = new Map();
 let browser, journal;
 const tabs = new Map();
 const pageMethods = new Set(['goto','title','url','back','forward','reload','waitFor','waitForUrl','waitForRequest',
-  'waitForResponse','pick','screenshot','dialog','activate','close','download','scrollBy','suggest','extract','harvest']);
+  'waitForResponse','pick','screenshot','dialog','activate','close','download','scrollBy','suggest','extract','harvest','waitUntil']);
 const locatorMethods = new Set(['click','doubleClick','rightClick','fill','clear','type','press','check','uncheck',
   'select','hover','scroll','dragTo','upload','screenshot','count','wait','html','attribute','text','value','checked','rows']);
 function remember(page) {
@@ -17,6 +19,7 @@ function remember(page) {
   return page.id;
 }
 async function dispatch({ method, args = [], pageId, spec }) {
+  if (method === 'recovery') return recovery(...args);
   if (method === 'generate') {
     const {generate} = await import('../tools/workflow.mjs');
     return generate(...args);
@@ -29,7 +32,7 @@ async function dispatch({ method, args = [], pageId, spec }) {
   if (method === 'journalOpen') {
     const { Journal } = await import('../tools/checkpoint.mjs');
     check(!journal, 'Checkpoint', 'One batch at a time per session');
-    journal = new Journal(...args);
+    journal = new Journal(...args, browser.policy.dryRun);
     return {pending:journal.pending, results:journal.results};
   }
   if (method === 'journalBegin') return journal.begin(...args);
@@ -75,13 +78,22 @@ input.on('line', async line => {
   try {
     const request = JSON.parse(line);
     id = request.id;
-    const task = dispatch(request);
+    if (request.method === 'cancelRequest') {
+      const pending = running.get(request.args[0]);
+      pending?.controller.abort();
+      await pending?.task.catch(()=>{});
+      process.stdout.write(JSON.stringify({id,result:true})+'\n');
+      return;
+    }
+    const controller = new AbortController();
+    const task = operation({signal:controller.signal},()=>dispatch(request));
+    running.set(id,{controller,task});
     if (request.method === 'launch') starting = task;
     const result = await task;
     process.stdout.write(JSON.stringify({ id, result }) + '\n');
   } catch (error) {
-    process.stdout.write(JSON.stringify({ id, error: { code:error.code || error.name, message:error.message } }) + '\n');
-  }
+    process.stdout.write(JSON.stringify({ id, error: { code:error.code || error.name, message:error.message, outcome:error.outcome } }) + '\n');
+  } finally { running.delete(id); }
 });
 input.on('close', async () => {
   await starting?.catch(() => {});

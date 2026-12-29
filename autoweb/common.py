@@ -1,41 +1,69 @@
 """Shared locator descriptions and local data utilities."""
 from typing import Generic, TypeVar
-import csv
+import tempfile
+import os
 import json
 from pathlib import Path
 
+from .tools.rows import iter_data, write_rows
 
-def read_data(path):
+
+def read_data(path, *, sheet=None):
     path = Path(path)
-    if path.suffix.lower() in (".xlsx", ".sqlite", ".sqlite3"):
+    ext = path.suffix.lower()
+    if sheet is not None and ext != ".xlsx":
+        raise ValueError("Only workbooks support named sheets")
+    if ext in (".xlsx", ".sqlite", ".sqlite3"):
         from .tools.sheets import read_sheet
-        return read_sheet(path)
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        if path.suffix.lower() == ".csv":
-            return list(csv.DictReader(stream))
+        return read_sheet(path, sheet)
+    if ext in (".csv", ".jsonl"):
+        return list(iter_data(path))
+    with path.open(encoding="utf-8-sig") as stream:
         return json.load(stream)
 
 
-def write_data(path, data):
+def recovery(checkpoint, decision=None):
+    """Inspect or reconcile an inactive batch without launching a browser."""
+    from .bridge import Bridge
+    engine = Bridge()
+    try:
+        return engine.send("recovery", [str(checkpoint), decision]).result()
+    finally:
+        engine.stop()
+
+
+def write_data(path, data, *, safe_csv=False):
     path = Path(path)
     if path.suffix.lower() in (".xlsx", ".sqlite", ".sqlite3"):
         from .tools.sheets import write_sheet
         return write_sheet(path, data)
-    with path.open("w", encoding="utf-8", newline="") as stream:
-        if path.suffix.lower() == ".csv":
-            keys = dict.fromkeys(k for row in data for k in row)
-            writer = csv.DictWriter(stream, fieldnames=list(keys))
-            writer.writeheader()
-            writer.writerows(data)
-        else:
-            json.dump(data, stream, ensure_ascii=False, indent=2)
+    if path.suffix.lower() == ".jsonl":
+        return write_rows(path, data)
+    if path.suffix.lower() == ".csv":
+        rows = list(data)
+        keys = list(dict.fromkeys(k for row in rows for k in row))
+        expanded = ({key: row.get(key) for key in keys} for row in rows)
+        write_rows(path, expanded, safe_csv=safe_csv)
+        return
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False,
+                                         encoding="utf-8", newline="") as stream:
+            temp = Path(stream.name)
+            json.dump(data, stream, ensure_ascii=False, indent=2, allow_nan=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    finally:
+        if temp:
+            temp.unlink(missing_ok=True)
 
 
 def options(browser, profile, headless, executable, timeout, origins, approvals,
-            upload_dir, download_dir, artifact_dir, dry_run, log):
+            upload_dir, download_dir, artifact_dir, dry_run, log, strict):
     return dict(browser=browser, profile=profile, headless=headless,
                 executable=str(executable) if executable else None,
-                timeout=timeout, origins=origins, approvals=approvals, dryRun=dry_run, log=bool(log),
+                timeout=timeout, origins=origins, approvals=approvals, dryRun=dry_run, log=bool(log), strict=bool(strict),
                 uploadDir=str(upload_dir) if upload_dir else None,
                 downloadDir=str(download_dir) if download_dir else None,
                 artifactDir=str(artifact_dir) if artifact_dir else None)
@@ -119,3 +147,33 @@ def window_control(action="probe", *, title=None, name=None, approved=False):
     if result.returncode:
         raise AutoWebError("Accessibility", "Check Windows policy and unique visible control names")
     return json.loads(result.stdout)
+
+
+class Waits:
+    """Use the same helpers in synchronous and asynchronous scripts."""
+    def __init__(self, page):
+        self.page = page
+
+    def until_ready(self, timeout=None):
+        return self.page.wait_until({"ready": True}, timeout)
+
+    def until_text(self, text, timeout=None):
+        return self.page.wait_until({"text": text}, timeout)
+
+    def until_stable(self, ms=300, timeout=None):
+        return self.page.wait_until({"stable": ms}, timeout)
+
+    def until_network_idle(self, ms=500, timeout=None):
+        return self.page.wait_until({"idle": ms}, timeout)
+
+    def until_visible(self, css, timeout=None):
+        return self.page.wait_until({"visible": css}, timeout)
+
+    def until_enabled(self, css, timeout=None):
+        return self.page.wait_until({"enabled": css}, timeout)
+
+    def until_spinner_disappears(self, css=".spinner,[aria-busy=true]", timeout=None):
+        return self.page.wait_until({"hidden": css}, timeout)
+
+    def until_table_loaded(self, css="table", rows=1, timeout=None):
+        return self.page.wait_until({"table": {"css": css, "rows": rows}}, timeout)

@@ -25,6 +25,7 @@ export async function recordCommand(name, url, prefix='recording') {
       else if (recorder && cmd === 'resume') await recorder.resume();
       else if (recorder && cmd === 'save') {
         const flow = await recorder.stop();
+        if (flow.skipped) console.warn('Skipped interactions:',flow.skipped,'— review required before replay.');
         const outputs = {json:JSON.stringify(flow,null,2),py:generate(flow,'python',name),mjs:generate(flow,'javascript',name)};
         for (const [ext,text] of Object.entries(outputs)) {
           await writeFile(prefix+'.'+ext,text,{flag:'wx',mode:0o600});
@@ -44,14 +45,15 @@ export async function studioCommand(name, path, flags) {
   try {
     const flow = validate(example ? example.flow : JSON.parse(await readFile(path,'utf8')));
     const origin = originOf(flow.url);
-    check(flags.every(f=>['--screenshots','--headless'].includes(f)),'Options','Unknown Studio flag');
-    browser = await Browser.launch({browser:name, origins:[origin], headless:flags.includes('--headless'),
+    check(flags.every(f=>['--screenshots','--headless','--strict'].includes(f)),'Options','Unknown Studio flag');
+    browser = await Browser.launch({browser:name, origins:[origin],strict:flow.strict || flags.includes('--strict'),
+      approvals:{[origin]:(process.env.AW_APPROVALS || '').split(',')},headless:flags.includes('--headless'),
       profile:example ? null : 'default'});
     app = await studio(browser,flow,{screenshots:flags.includes('--screenshots')});
     if (example) await app.session.command({command:'set',name:'product',value:'Desk lamp'});
     console.log('Open this private Studio URL in a separate local browser. Ctrl+C ends the session.');
     console.log(app.url);
-    await Promise.race([once(process,'SIGINT'), once(process,'SIGTERM'), once(browser.signal,'abort')]);
+    await Promise.race([once(process,'SIGINT'), once(process,'SIGTERM'), once(browser.signal,'abort'), once(app.server,'close')]);
   } finally {
     app?.server.close();
     example?.server.close();

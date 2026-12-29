@@ -1,4 +1,5 @@
-import { setTimeout as delay } from 'node:timers/promises';
+import { operation, pause, dispatched, guard, cleanup } from './operation.mjs';
+import { validateCondition } from './waits.mjs';
 import { inspect } from './dom.mjs';
 import { check, AutoWebError } from './transport.mjs';
 
@@ -45,7 +46,7 @@ export class Locator {
         last = null;
         reason = result.wait;
       }
-      await delay(50, undefined, { signal: this.page.signal });
+      await pause(50, this.page.signal);
     } while (Date.now() < end);
     throw new AutoWebError('Timeout', this.spec.kind + ' locator timed out: ' + reason);
   }
@@ -58,16 +59,27 @@ export class Locator {
   attribute(name) { return this.read('attribute', name); }
   checked() { return this.read('checked'); }
   rows() { return this.read('rows'); }
-  async screenshot(name) { return this.page.screenshot(name, await this.read('visible')); }
+  async screenshot(name, options) { return this.page.screenshot(name, {...options,rect:await this.read('visible')}); }
 
   async action(type, arg, options = {}) {
+    if (options.expect != null) validateCondition(options.expect);
+    return operation({timeout:options.timeout ?? this.page.browser.timeout,signal:options.signal},async()=>{
+      await this.perform(type,arg,options);
+      if (options.expect && !this.page.browser.policy.dryRun)
+        await this.page.waitUntil(typeof options.expect === 'string' ? {text:options.expect} : options.expect, options);
+    });
+  }
+
+  async perform(type, arg, options) {
     const page = this.page;
     const origin = await page.origin();
     const policy = page.browser.policy;
     if (!policy.permit(origin, type, type === 'upload' ? options.approval ?? 'upload' : options.approval)) return;
     const invoke = async (op, value) => {
+      if (op === 'select') dispatched();
       const result = await page.evaluate(inspect, [this.spec, op, value, origin]);
       check(!result.wait && !result.error, 'Locator', result.error ?? result.wait);
+      return result.value;
     };
     if (type === 'scroll') return invoke('scroll');
     if (type === 'upload') {
@@ -75,21 +87,36 @@ export class Locator {
       const { objectId, subtype } = await page.evaluate(inspect, [this.spec, 'file', null, origin], true);
       check(objectId && subtype === 'node', 'Locator', 'Expected a unique file input');
       try { await page.send('DOM.setFileInputFiles', { files: [file], objectId }); }
-      finally { await page.send('Runtime.releaseObject', { objectId }).catch(() => {}); }
+      finally { await cleanup(()=>page.send('Runtime.releaseObject', { objectId })).catch(() => {}); }
       return;
     }
     const point = await this.read('point', null, options);
     check(await page.origin() === origin, 'Origin', 'Page changed before action');
-    if (type === 'select') return invoke('select', arg);
+    const verify = async (op, expected) => {
+      if (options.verify === false) return;
+      await pause(35,page.signal);
+      const actual = await invoke(op);
+      check(actual === expected, 'Verification', 'Control rejected or changed the requested value');
+    };
+    if (type === 'select') {
+      await invoke('select', arg);
+      return verify('value',arg);
+    }
     if (['type', 'fill', 'press'].includes(type)) {
       await invoke('focus', type === 'fill' ? 'replace' : type === 'type');
       if (type === 'press') return page.key(arg);
-      if (type === 'fill' && arg === '') return page.key('Backspace');
-      const chunks = type === 'type' ? Array.from(String(arg)) : [String(arg)];
-      for (const text of chunks) await page.send('Input.insertText', { text });
+      if (type === 'fill' && arg === '') await page.key('Backspace');
+      else {
+        const chunks = type === 'type' ? Array.from(String(arg)) : [String(arg)];
+        for (const text of chunks) {
+          check(await invoke('focused'), 'Locator','Field lost focus before text insertion');
+          await page.send('Input.insertText', { text });
+        }
+      }
+      if (type === 'fill') await verify('value',String(arg));
       return;
     }
-    if (type === 'check' && await this.checked() === arg) return;
+    if (type === 'check' && await invoke('toggle') === arg) return;
     const mouse = (type, { x, y }, params = {}) => page.send('Input.dispatchMouseEvent', { type, x, y, ...params });
     await mouse('mouseMoved', point);
     if (type === 'hover') return;
@@ -101,6 +128,14 @@ export class Locator {
         check(arg.page === page, 'Locator', 'Drag target must be on the same page');
         end = await arg.read('point', null, options);
       }
+      if (count===1 && type==='click' && typeof options.expect==='string') {
+        const alreadyShown=await page.evaluate(text=>document.body?.innerText.includes(text),[options.expect]);
+        check(!alreadyShown,'Verification','Confirmation was already visible before the click');
+      }
+      const current = await invoke('confirm');
+      check(current.node === point.node && current.x === point.x && current.y === point.y,
+        'Locator','Target changed before dispatch');
+      guard();
       await mouse('mousePressed', point, params);
       try {
         if (end !== point) {
@@ -109,8 +144,16 @@ export class Locator {
               y: point.y + (end.y - point.y) * n / 10 }, { buttons: 1, button });
           }
         }
-      } finally { await mouse('mouseReleased', end, params); }
+      } finally {
+        try { guard(); }
+        catch (error) {
+          await cleanup(()=>mouse('mouseReleased',{x:-1,y:-1},params)).catch(()=>{});
+          throw error;
+        }
+        await mouse('mouseReleased', end, params);
+      }
     }
+    if (type === 'check') await verify('toggle',arg);
   }
 
   click(options) { return this.action('click', null, options); }

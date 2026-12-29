@@ -1,8 +1,17 @@
-# AutoWeb 2.0.0
+# AutoWeb 2.5.0
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
-## New in 2.0
+## New in 2.5
+
+- Cancel pending actions in Python and JavaScript. Verify form values and wait for a fresh confirmation after a click.
+- Require named approvals with strict mode. Review omitted interactions and choose selector repairs in Studio.
+- Inspect interrupted batches offline and reconcile individual records with a reference. Preview runs leave live checkpoints untouched.
+- Check extraction totals, duplicates and missing values. Stream CSV and JSON Lines files and work with named Excel sheets.
+
+Read the [2.5 guide](docs/v25.md) before upgrading. **Review any existing v2.0 checkpoints before starting a new batch.** The old format did not distinguish a rehearsal from a completed live run.
+
+## Core features
 
 - Record a single tab into editable JSON, Python and JavaScript. Entered values become variables.
 - Locate named controls with `page.find("Employee ID")` and review ranked alternatives with `page.suggest("Employee")`.
@@ -82,7 +91,7 @@ See the [API guide](docs/api.md) for authentication, waits, permissions, file ha
 Run from the root. Browser tests start local HTTP fixtures and use temporary profiles. Set AUTOWEB_BROWSER to edge, chrome or chromium to choose the installed browser. Defaults are Edge on Windows and Chromium elsewhere.
 
 ```powershell
-node --test tests/browser.test.mjs tests/studio.test.mjs tests/v2.test.mjs
+node --test tests/browser.test.mjs tests/studio.test.mjs tests/v2.test.mjs tests/maintenance.test.mjs tests/v25.test.mjs
 python -m unittest discover -s tests -v
 ```
 

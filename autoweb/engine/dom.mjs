@@ -2,6 +2,8 @@
 export function inspect(spec, op, arg, origin) {
   if (location.origin !== origin) return { error: 'Page changed origin' };
   let root = document, dx = 0, dy = 0;
+  const ancestors = [];
+  const pointing = op === 'point' || op === 'confirm';
   const clean = s => (s ?? '').trim().replace(/\s+/g, ' ');
   const labels = el => Array.from(el.labels ?? [], n => clean(n.textContent));
   const name = el => clean(el.getAttribute('aria-label') ||
@@ -91,11 +93,23 @@ export function inspect(spec, op, arg, origin) {
     if (scope.kind === 'frame') {
       if (!host.contentDocument) return { error: 'Expected an accessible same-origin frame' };
       if (op === 'point') host.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      if (pointing) {
+        for (let n=host; n; n=n.parentElement) {
+          const style=n.ownerDocument.defaultView.getComputedStyle(n);
+          if (style.transform !== 'none' || style.scale && style.scale !== 'none' ||
+              style.rotate && style.rotate !== 'none' || parseFloat(style.zoom || 1) !== 1)
+            return {error:'Transformed frames require manual interaction'};
+        }
+      }
       const rect = host.getBoundingClientRect();
       dx += rect.left + host.clientLeft;
       dy += rect.top + host.clientTop;
+      ancestors.push({root,host,dx:rect.left+host.clientLeft,dy:rect.top+host.clientTop});
       root = host.contentDocument;
-    } else root = host.shadowRoot;
+    } else {
+      ancestors.push({root,host,dx:0,dy:0});
+      root = host.shadowRoot;
+    }
     if (!root) return { wait: 'open shadow root missing' };
   }
   if (op === 'suggest') return { value: rank(spec.value).slice(0, 5).map(suggestion).filter(Boolean) };
@@ -108,7 +122,11 @@ export function inspect(spec, op, arg, origin) {
   switch (op) {
     case 'text': return { value: el.innerText ?? el.textContent };
     case 'html': return { value: el.outerHTML };
-    case 'value': return { value: el.value };
+    case 'value': return { value: el.isContentEditable ? el.innerText : el.value };
+    case 'focused': return {value:el.getRootNode().activeElement === el};
+    case 'toggle':
+      if (!el.matches('input[type=checkbox],input[type=radio]')) return {error:'Expected a checkbox or radio button'};
+      return {value:el.checked};
     case 'attribute': return { value: el.getAttribute(arg) };
     case 'checked': return { value: Boolean(el.checked) };
     case 'file': return el.type === 'file' ? el : null;
@@ -149,10 +167,18 @@ export function inspect(spec, op, arg, origin) {
   if (!rect.width || !rect.height || style.visibility !== 'visible' || Number(style.opacity) === 0)
     return { wait: 'not visible' };
   const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
-  if (op === 'point') {
+  if (pointing) {
     if (el.matches(':disabled,[aria-disabled=true]')) return { wait: 'disabled' };
     if (!el.contains(root.elementFromPoint(cx, cy))) return { wait: 'covered' };
+    let x=cx, y=cy;
+    for (const parent of ancestors.reverse()) {
+      x+=parent.dx;
+      y+=parent.dy;
+      if (parent.root.elementFromPoint(x,y) !== parent.host) return {wait:'covered ancestor'};
+    }
   }
-  return { value: { x: cx + dx, y: cy + dy, left: dx + rect.left + scrollX, top: dy + rect.top + scrollY,
+  const ids = globalThis.__autoWebElements ??= new WeakMap();
+  if (!ids.has(el)) ids.set(el,performance.timeOrigin+'-'+performance.now()+'-'+Math.random());
+  return { value: { node:ids.get(el), x: cx + dx, y: cy + dy, left: dx + rect.left + scrollX, top: dy + rect.top + scrollY,
     width: rect.width, height: rect.height } };
 }

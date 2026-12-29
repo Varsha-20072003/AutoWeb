@@ -1,6 +1,7 @@
 import { writeFile, copyFile, unlink, constants } from 'node:fs/promises';
-import { setTimeout as delay } from 'node:timers/promises';
+import { guard, operation, pause, dispatched, cleanup, dispatchState } from './operation.mjs';
 import { check, AutoWebError } from './transport.mjs';
+import { waitUntil } from './waits.mjs';
 import { Scope } from './locator.mjs';
 
 export class Page extends Scope {
@@ -8,6 +9,7 @@ export class Page extends Scope {
   #waiters = new Set();
   #loaded = new Set();
   #requests = new Map();
+  #activity = performance.now();
   #downloads = new Map();
   #dialog = { accept: false };
 
@@ -44,7 +46,10 @@ export class Page extends Scope {
   }
 
   async send(method, args, timeout = this.browser.timeout) {
+    guard();
     check(!this.signal.aborted, 'Cancelled', 'Page closed or cancelled');
+    if (['Page.navigate','Page.navigateToHistoryEntry','Page.reload','DOM.setFileInputFiles','Input.insertText'].includes(method) ||
+        args?.type === 'mousePressed' || args?.type === 'keyDown') dispatched();
     return this.browser.transport.send(method, args, this.sessionId, timeout);
   }
 
@@ -53,6 +58,8 @@ export class Page extends Scope {
   async origin() { return this.browser.policy.verify(await this.url()); }
   async title() { await this.origin(); return this.evaluate(() => document.title); }
   activate() { return this.send('Page.bringToFront'); }
+  async waitUntil(rule, options) { return waitUntil(this,rule,options); }
+  networkIdle(ms) { return !this.#requests.size && performance.now()-this.#activity>=ms; }
   waitFor(selector, options) { return this.locator(selector).wait(options); }
 
   async evaluate(fn, args = [], handle = false, timeout = this.browser.timeout) {
@@ -71,7 +78,7 @@ export class Page extends Scope {
     const end = Date.now() + timeout;
     do {
       if (await predicate()) return;
-      await delay(40, null, { signal: this.signal });
+      await pause(40, this.signal);
     } while (Date.now() < end);
     throw new AutoWebError('Timeout', 'Page condition timed out');
   }
@@ -118,16 +125,17 @@ export class Page extends Scope {
     const params = { key, windowsVirtualKeyCode: keys[key] ?? key.toUpperCase().charCodeAt(0) };
     const text = key === 'Enter' ? '\r' : key.length === 1 ? key : '';
     await this.send('Input.dispatchKeyEvent', { type: 'keyDown', ...params, text });
-    await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...params });
+    await cleanup(()=>this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...params }));
   }
 
-  dialog(accept = false, promptText = '') {
+  async dialog(accept = false, promptText = '', {approval}={}) {
+    if (accept && this.browser.policy.strict) this.browser.policy.permit(await this.origin(),'dialog',approval);
     this.#dialog = { accept: accept && !this.browser.policy.dryRun, promptText };
   }
 
   event(method, p) {
     if (method === 'Runtime.bindingCalled') this.recorder?.receive(p);
-    const emit = data => { for (const fn of this.#waiters) fn(data); };
+    const emit = data => { for (const fn of this.#waiters) fn(data,p.requestId); };
     if (method === 'Fetch.requestPaused') {
       const requestId = p.requestId;
       try {
@@ -149,6 +157,8 @@ export class Page extends Scope {
       try { this.browser.policy.verify(p.url); } catch { choice = { accept: false }; }
       this.send('Page.handleJavaScriptDialog', choice).catch(() => {});
     }
+    if (['Network.requestWillBeSent','Network.loadingFinished','Network.loadingFailed'].includes(method))
+      this.#activity=performance.now();
     if (method === 'Network.requestWillBeSent') {
       const request = { method: p.request.method, start: p.timestamp, url: p.request.url };
       this.#requests.set(p.requestId, request);
@@ -168,28 +178,43 @@ export class Page extends Scope {
     }
   }
 
-  #watch(kind, match, timeout, trigger) {
-    let listener, timer;
-    const wait = new Promise((resolve, reject) => {
-      listener = event => {
-        if (event.kind === 'closed') reject(new AutoWebError('Cancelled', 'Page closed'));
-        else if (event.kind === kind && match(event)) resolve(event);
-      };
-      this.#waiters.add(listener);
-      timer = setTimeout(() => reject(new AutoWebError('Timeout', kind + ' timed out')), timeout ?? this.browser.timeout);
+  #watch(kind, match, options, trigger) {
+    check(!trigger || trigger.page === this,'Locator','Trigger must belong to the watched page');
+    return operation({timeout:options.timeout ?? this.browser.timeout,signal:options.signal},async signal=>{
+      const state=dispatchState();
+      const early=new Set(this.#requests.keys());
+      let listener, abort;
+      const wait = new Promise((resolve,reject)=>{
+        listener = (event,id) => {
+          if (trigger && !state.sent && event.kind==='request') early.add(id);
+          if (trigger && event.kind!=='closed' && (!state.sent || early.has(id))) return;
+          if (event.kind === 'closed') reject(new AutoWebError('Cancelled','Page closed'));
+          else if (event.kind === kind && match(event)) resolve(event);
+        };
+        abort = () => reject(signal.reason instanceof AutoWebError ? signal.reason :
+          new AutoWebError('Cancelled','Watch cancelled'));
+        this.#waiters.add(listener);
+        signal.addEventListener('abort',abort,{once:true});
+      });
+      try {
+        const [result] = await Promise.all([wait,trigger?.click({approval:options.approval})]);
+        return result;
+      } finally {
+        this.#waiters.delete(listener);
+        signal.removeEventListener('abort',abort);
+      }
     });
-    return Promise.all([wait, Promise.resolve().then(() => trigger?.click())])
-      .then(([result]) => result)
-      .finally(() => { clearTimeout(timer); this.#waiters.delete(listener); });
   }
 
-  async network(kind, part, { method, status, timeout, trigger } = {}) {
+  async network(kind, part, options = {}) {
+    const { method, status, trigger } = options;
+    check(kind !== 'request' || status == null,'Options','Only responses have a status');
     if (trigger && this.browser.policy.dryRun) {
-      await trigger.click();
+      await trigger.click({approval:options.approval});
       return { kind, dryRun: true };
     }
     const data = await this.#watch(kind, e => e.url.includes(part) && (!method || method === e.method) &&
-      (status == null || status === e.status), timeout, trigger);
+      (status == null || status === e.status), options, trigger);
     const { url, ...safe } = data;
     this.browser.policy.log?.(safe);
     return safe;
@@ -201,21 +226,54 @@ export class Page extends Scope {
     const policy = this.browser.policy;
     const dest = policy.file('download', name);
     if (!policy.permit(await this.origin(), 'download', options.approval)) return;
-    const event = await this.#watch('download', () => true, options.timeout, trigger);
+    const event = await this.#watch('download', () => true, options, trigger);
     check(event.state === 'completed', 'Download', 'Download cancelled');
     const src = policy.file('download', event.guid);
+    guard();
     await copyFile(src, dest, constants.COPYFILE_EXCL);
     await unlink(src);
     return dest;
   }
 
-  async screenshot(name, rect) {
+  async capture(options) {
+    check(!this.capturing,'Capture','Another snapshot is in progress');
+    this.capturing=true;
+    try {
+      const origin=await this.origin();
+      const safe = await this.evaluate(allowed=>{
+        if (location.origin !== allowed) return false;
+        const roots=[document], fields=[];
+        for (const root of roots) {
+          if (root.querySelector('input[type=password],[data-autoweb-private]')) return false;
+          for (const el of root.querySelectorAll('*')) {
+            if (el.shadowRoot) roots.push(el.shadowRoot);
+            if (el.matches('input,textarea,select,[contenteditable],iframe')) fields.push(el);
+          }
+        }
+        const previous = fields.map(el=>[el,el.style.getPropertyValue('visibility'),el.style.getPropertyPriority('visibility')]);
+        globalThis.__awRestore = () => {
+          for (const [el,value,priority] of previous) el.style.setProperty('visibility',value,priority);
+          delete globalThis.__awRestore;
+        };
+        for (const el of fields) el.style.setProperty('visibility','hidden','important');
+        return true;
+      },[origin]);
+      check(safe,'Capture','Snapshot skipped on a sensitive document');
+      return await this.send('Page.captureScreenshot',options);
+    } finally {
+      try { await cleanup(()=>this.evaluate(()=>globalThis.__awRestore?.())); }
+      finally { this.capturing=false; }
+    }
+  }
+
+  async screenshot(name, {approval,rect}={}) {
     const policy = this.browser.policy;
-    if (!policy.permit(await this.origin(), 'screenshot')) return;
+    if (!policy.permit(await this.origin(), 'screenshot', approval)) return;
     const path = policy.file('artifact', name);
     const clip = rect && { x: rect.left, y: rect.top, width: rect.width, height: rect.height, scale: 1 };
-    const { data } = await this.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip });
-    await writeFile(path, Buffer.from(data, 'base64'), { flag: 'wx' });
+    const { data } = await this.capture({ format: 'png', captureBeyondViewport: true, clip });
+    guard();
+    await writeFile(path, Buffer.from(data, 'base64'), { flag: 'wx', mode:0o600 });
     return path;
   }
 

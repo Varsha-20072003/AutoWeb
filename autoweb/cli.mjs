@@ -2,6 +2,16 @@ import { Browser, detect, windowControl } from './index.mjs';
 
 async function main([command, ...args]) {
   const [name,url,prefix] = args.filter(v=>!v.startsWith('--'));
+  if (command === 'recovery') {
+    const {recovery} = await import('./tools/checkpoint.mjs');
+    if (![1,2,4].includes(args.length)) throw Error('Usage: recovery DIRECTORY [ID_AS_JSON [confirmed|prevented RECEIPT]]');
+    const decision = args.length===4 ? {id:JSON.parse(args[1]),outcome:args[2],receipt:args[3]} :
+      args.length===2 ? {id:JSON.parse(args[1])} : undefined;
+    const report = recovery(args[0], decision);
+    console.table(report.counts);
+    console.table(args.length===2 ? report.records : report.records.filter(r=>r.status==='review'));
+    return;
+  }
   if (command === 'record' || command === 'studio') {
     const {recordCommand,studioCommand} = await import('./tools/commands.mjs');
     if (command === 'record') return recordCommand(name,url,prefix);

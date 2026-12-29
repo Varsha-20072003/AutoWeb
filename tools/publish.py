@@ -12,13 +12,15 @@ sys.path.insert(0, str(ROOT))
 import setup  # noqa: E402
 
 
-def build(paths):
+def build(paths, commit=None):
     setup.validate_paths(paths)
     files = {}
     for name in sorted(paths):
         path = ROOT / name
         setup.require(path.is_file() and not setup.linked(path), "Only regular source files are allowed")
-        files[name] = path.read_bytes().decode("utf-8")
+        raw = path.read_bytes() if not commit else subprocess.check_output(
+            ["git", "show", f"{commit}:{name}"], cwd=ROOT)
+        files[name] = raw.decode("utf-8")
     hashes = {name: setup.digest(value.encode()) for name, value in files.items()}
     raw = setup.canonical(dict(format=1, version=files["VERSION"].strip(), files=files, sha256=hashes))
     setup.require(len(raw) <= setup.LIMIT, "Release too large")
@@ -32,6 +34,7 @@ def build(paths):
 
 
 def publish(parts, pin, password):
+    pending = {}
     for note, part in parts.items():
         try:
             existing = setup.note_text(note, password)
@@ -44,6 +47,10 @@ def publish(parts, pin, password):
         setup.require(not existing.strip() or existing.startswith(("AutoWeb 0.1.0 | part 1 of 3", f"AW1-{note}-")),
                       f"Unexpected content in {note}, refusing to modify")
         setup.require(pin not in existing, f"Partial release already present in {note}")
+        setup.require(len(existing.encode()) + len(part) < setup.LIMIT // 2,
+                      f"Review {note} size before adding another release")
+        pending[note] = part
+    for note, part in pending.items():
         result = setup.api(note, "append", password, {"text": part})
         setup.require(result["ok"], "Note append failed")
         setup.part_text(note, pin, setup.note_text(note, password))
@@ -57,10 +64,18 @@ def main():
     parser.add_argument("--publish", action="store_true")
     args = parser.parse_args()
     paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().strip("\0").split("\0")
-    parts, pin = build(paths)
+    commit = None
+    if args.publish:
+        setup.require(not subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT),
+                      "Publish from a clean commit")
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        paths = subprocess.check_output(["git", "ls-tree", "-rz", "--name-only", commit], cwd=ROOT).decode().strip("\0").split("\0")
+    parts, pin = build(paths, commit)
     out = ROOT / "dist"
     out.mkdir(exist_ok=True)
-    installer = (ROOT / "setup.py").read_text(encoding="utf-8").replace('PIN = ""', f'PIN = "{pin}"', 1)
+    source = (subprocess.check_output(["git", "show", f"{commit}:setup.py"], cwd=ROOT).decode()
+              if commit else (ROOT / "setup.py").read_text(encoding="utf-8"))
+    installer = source.replace('PIN = ""', f'PIN = "{pin}"', 1)
     (out / "setup.py").write_text(installer, encoding="utf-8")
     for note, text in parts.items():
         (out / (note + ".txt")).write_text(text, encoding="ascii")
