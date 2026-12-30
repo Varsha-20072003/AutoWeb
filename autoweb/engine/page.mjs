@@ -242,11 +242,11 @@ export class Page extends Scope {
     }
     if (['Network.loadingFinished', 'Network.loadingFailed'].includes(method)) this.#requests.delete(p.requestId);
     if (method === 'Browser.downloadWillBegin' && p.frameId === this.frameId) {
-      this.#downloads.set(p.guid, p.suggestedFilename);
+      this.#downloads.set(p.guid, { name: p.suggestedFilename, url: p.url });
       emit({kind:'downloadStart',guid:p.guid});
     }
     if (method === 'Browser.downloadProgress' && p.state !== 'inProgress' && this.#downloads.has(p.guid)) {
-      emit({ kind: 'download', guid: p.guid, name: this.#downloads.get(p.guid), state: p.state });
+      emit({ kind: 'download', guid: p.guid, ...this.#downloads.get(p.guid), state: p.state });
       this.#downloads.delete(p.guid);
     }
   }
@@ -304,7 +304,7 @@ export class Page extends Scope {
     this.#downloading=true;
     policy.downloads.add(key);
     try {
-      const event = await this.#watch('download', () => true, options, trigger);
+      const event = await this.#watch('download', e => options.expectedUrl == null || e.url === options.expectedUrl, options, trigger);
       check(event.state === 'completed', 'Download', 'Download cancelled');
       const src = policy.file('download', event.guid);
       guard();

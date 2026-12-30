@@ -2,6 +2,12 @@
 
 Use an independently trusted copy of dist/setup.py. Each generated installer pins exactly one SHA-256 digest. Review the installer before running it. It connects only to the aiaska.me API, rejects redirects, uses normal HTTPS certificate verification and prompts for a password using getpass. Use a strong unique shared password for the three release notes. Never put credentials in arguments, code or Git.
 
+## Updating to 3.1
+
+Replace the **outer** `setup.py` with the reviewed 3.1 copy. Leave the inner installation alone. The old default tabs have little space left. The new installer looks up the single text tab named **AutoWeb Releases 3.1** in each of the three notes. It still reads the original Main tab for older digests. It does not fetch private tab contents.
+
+With the source installer use `python setup.py update --sha256 DIGEST` followed by `python setup.py verify --sha256 DIGEST` from the outer folder. Use the trusted release commit digest for DIGEST. The pinned installer already contains the digest. Both verify all files before installing. The normal update never submits SQL.
+
 ## Install and maintain
 
 Run these commands from the folder containing the standalone installer. The default destination is a new AutoWeb subfolder. Use --dest PATH to change it.
@@ -36,7 +42,7 @@ Review the Git file list, stages and working contents before publishing. Offline
 
 1. Run both test suites and inspect git status.
 2. Run python tools/publish.py to create the pinned installer and three offline text parts under dist.
-3. Commit the reviewed files and confirm the tree is clean. Run python tools/publish.py --publish only for an authorized release. Enter the shared note password when prompted. Keep the release in the default tab t1 of each note. Other tabs can hold separate content.
+3. Commit the reviewed files and confirm the tree is clean. Run python tools/publish.py --publish only for an authorized release. Enter the shared note password when prompted. Each note must already have one text tab named AutoWeb Releases 3.1. Other tabs remain untouched.
 4. Confirm all three reads and the full release hash. Distribute the installer through a separate trusted channel.
 
-The release digest covers the deterministic JSON file map and per-file hashes. Starting with 3.0.8 the publisher compresses this map with zlib before Base64 encoding (AW2). Replace older outer installers first. The current installer also reads older uncompressed AW1 releases. Mixing formats, trailing compressed data and expansion beyond 4 MiB are rejected. Each note holds a third of the encoded bytes. Publishing appends to tab `t1` specifically and retains prior versions. Installation reads only that tab, with a 4 MiB response limit. Review remaining space before publishing.
+The release digest covers the deterministic JSON file map and per-file hashes. Starting with 3.0.8 the publisher compresses this map with zlib before Base64 encoding (AW2). Replace older outer installers first. The current installer also reads older uncompressed AW1 releases. Mixing formats, trailing compressed data and expansion beyond 4 MiB are rejected. Each note holds a third of the encoded bytes. Publishing appends only to the named release tabs and retains prior versions. The installer limits each response to 4 MiB. Review remaining space before publishing.

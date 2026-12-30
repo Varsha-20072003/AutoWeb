@@ -4,7 +4,7 @@ Use this diagnostic only with an approved SQL Lab site. It identifies controls t
 
 ## Windows
 
-The outer `setup.py` from 3.0.8 can install 3.0.9. Replace older installers with the current verified GitHub copy first. From that folder, replace DIGEST with the SHA-256 from the trusted release commit and run one command.
+For 3.1, replace the outer `setup.py` once with the current verified GitHub copy. The separate [CSV exporter](sql-lab-export.md) can run an approved query after review. From that folder, replace DIGEST with the SHA-256 from the trusted release commit and run one command.
 
 ```cmd
 python setup.py update --sha256 DIGEST --sql-check edge

@@ -6,7 +6,6 @@ from pathlib import Path
 import subprocess
 import sys
 import zlib
-from urllib.error import HTTPError
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -38,25 +37,22 @@ def build(paths, commit=None, *, compressed=True):
 def publish(parts, pin, password):
     pending = {}
     for note, part in parts.items():
-        try:
-            existing = setup.note_text(note, password)
-        except HTTPError as error:
-            if error.code != 404:
-                raise
-            existing = ""
+        key = setup.release_tab(note, password)
+        setup.require(key, f"Create one text tab named {setup.RELEASE_TAB} in {note}")
+        existing = setup.tab_text(note, password, key)
         if part in existing:
             setup.release_part(note, pin, existing)
             continue
-        setup.require(not existing.strip() or existing.startswith(("AutoWeb 0.1.0 | part 1 of 3", f"AW1-{note}-", f"AW2-{note}-")),
+        setup.require(not existing.strip() or existing.startswith(f"AW2-{note}-"),
                       f"Unexpected content in {note}, refusing to modify")
         setup.require(pin not in existing, f"Partial release already present in {note}")
         setup.require(len(existing.encode()) + len(part) < setup.LIMIT // 2,
                       f"Review {note} size before adding another release")
-        pending[note] = part
-    for note, part in pending.items():
-        result = setup.api(note, "tabs/t1/append", password, {"text": part})
-        setup.require(result["ok"], "Note append failed")
-        setup.part_text(note, pin, setup.note_text(note, password))
+        pending[note] = (key, part)
+    for note, (key, part) in pending.items():
+        result = setup.api(note, f"tabs/{key}/append", password, {"text": part})
+        setup.require(result["ok"] and result["tabId"] == key, "Note append failed")
+        setup.part_text(note, pin, setup.tab_text(note, password, key))
         print("Read back", note)
     files, _ = setup.download(pin, password)
     print("Verified", len(files), "files from three notes")

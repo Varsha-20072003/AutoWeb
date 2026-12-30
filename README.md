@@ -1,14 +1,20 @@
-# AutoWeb 3.0.9
+# AutoWeb 3.1.0
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
-The 3.0.8 installer supports this update. If your outer `setup.py` predates 3.0.8, replace it with the current installer first. The [SQL Lab diagnostic](docs/sql-lab-check.md) checks editor, selection, row limit and export controls without submitting SQL. Run `python tools\sql_lab_check.py edge --local` from the installed folder for a local-only preview. Edge users can choose a dedicated profile and open SQL Lab in any window of that AutoWeb session.
+**Upgrading from 3.0.x** requires the new outer `setup.py` once. The 3.1 installer reads the new release tabs and retains access to older releases. See [distribution](docs/distribution.md).
+
+## SQL Lab export
+
+Run one approved SELECT in a new query tab and save the fresh result as a local CSV. From the outer folder try `python AutoWeb\tools\sql_lab.py --sql "SELECT 1 AS demo" --limit 10`. Use `--file query.sql` for work queries. Review the [SQL Lab export guide](docs/sql-lab-export.md) for Edge sign-in, row limits, safety checks and repeat runs.
+
+The [SQL Lab diagnostic](docs/sql-lab-check.md) checks editor, selection, row limit and export controls without submitting SQL. Run `python tools\sql_lab_check.py edge --local` from the installed folder for a local-only preview. Edge users can choose a dedicated profile and open SQL Lab in any window of that AutoWeb session.
 
 ## Fixes since 3.0.0
 
 - Browser launch waits for the local DevTools connection and leaves startup tabs alone. Short file locks and connection refusals get bounded retries. Failed tab setup releases the session and closes any new tab it created.
 - Studio recovers from interrupted status checks. Stop ends the CLI session and releases the local server. The [Copilot handover guide](docs/copilot-handover.md) includes a Windows walkthrough.
-- The installer checks Windows filenames without a deprecated Python API, validates the release checksum format before asking for the notepad password, and reads the default `t1` tab cleanly if extra note tabs exist. [Upgrade an installed copy](docs/distribution.md#updating-from-302).
+- The installer checks Windows filenames without a deprecated Python API, validates the release checksum format before asking for the notepad password, and keeps release files separate from diagnostics. [Upgrade an installed copy](docs/distribution.md#updating-from-302).
 - When a background tab needs a click, AutoWeb activates it and checks the target again. Pointer actions take turns while independent reads can run concurrently.
 - Missing write receipts now require review. A saved read-only job can fetch its result again.
 - Page navigation handles URL fragments. Open notifications no longer keep an otherwise idle page waiting.

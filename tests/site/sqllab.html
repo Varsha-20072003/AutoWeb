@@ -1,0 +1,94 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Local SQL Lab fixture</title>
+<style>.ace_editor {width:500px;height:120px} button {margin:4px}</style>
+<div role="tablist" id="editors">
+  <div role="tab" aria-selected="true" aria-controls="original">Saved query</div>
+  <button class="ant-tabs-nav-add" aria-label="New tab">+</button>
+</div>
+<div role="tabpanel" id="original">
+  <div class="ace_editor">existing SQL</div>
+  <a href="/api/v1/sqllab/export/old/">Download to CSV</a>
+</div>
+<div id="new"></div>
+<script>
+const mode=new URLSearchParams(location.search).get('mode');
+const job={runs:0,changes:[],selected:'',sql:'',limit:10};
+window.job=job;
+const presets=[10,100,1000,10000,100000,1000000,2000000];
+const number=n=>n.toLocaleString('en-US').replace(/,/g,' ');
+const $=css=>document.querySelector(css);
+$('.ant-tabs-nav-add').onclick=()=>{
+  $('#original').hidden=true;
+  $('#editors [role=tab]').setAttribute('aria-selected','false');
+  $('#editors').insertAdjacentHTML('afterbegin','<div aria-selected="true" role="tab" aria-controls="fresh">New editor</div>');
+  $('#new').innerHTML='<div role="tabpanel" id="fresh"><div id="editor" class="ace_editor"></div>'+
+    '<button id="run">Run</button><button class="ant-dropdown-trigger"><span>LIMIT:</span>'+
+    '<span class="limitDropdown">10</span></button><div role="tablist">'+
+    '<div role="tab" aria-selected="true" aria-controls="results">Results</div></div>'+
+    '<div role="tabpanel" id="results"></div></div>';
+  const initial=mode==='occupied'?'SELECT secret':'SELECT ...';
+  const run=$('#run');
+  const editor=$('#editor');
+  if (window.ace) {
+    const real=ace.edit(editor);
+    real.setValue(initial,-1);
+    real.on('change',()=>job.sql=real.getValue());
+    real.selection.on('changeSelection',()=>{
+      job.selected=real.getSelectedText();
+      run.textContent=job.selected?'Run selection':'Run';
+    });
+  } else {
+    job.sql=initial;
+    editor.env={editor:{
+      setValue(v){job.sql=v;editor.textContent=v;},getValue(){return job.sql;},
+      getSelectedText(){return job.selected;},focus(){},
+      selectAll(){
+        job.selected=mode==='partial'?job.sql.slice(1):job.sql;
+        run.textContent='Run selection';
+      }
+    }};
+  }
+  const limit=$('.limitDropdown');
+  $('.ant-dropdown-trigger').onclick=()=>{
+    const menu=document.createElement('ul');
+    menu.setAttribute('role','menu');
+    for(const n of presets) {
+      if (n===1000 && mode==='missing') continue;
+      const option=document.createElement('li');
+      option.setAttribute('role','menuitem');
+      option.textContent=number(n);
+      option.onclick=()=>{
+        job.limit=n;
+        job.changes.push(n);
+        limit.textContent=number(n);
+        menu.remove();
+      };
+      menu.appendChild(option);
+    }
+    document.body.appendChild(menu);
+  };
+  const result=$('#results');
+  run.onclick=()=>{
+    job.runs++;
+    job.sent=job.selected || job.sql;
+    job.sentLimit=job.limit;
+    run.textContent='Stop';
+    setTimeout(()=>{
+      run.textContent='Run';
+      limit.textContent='10';
+      job.limit=10;
+      if (mode==='error') {result.innerHTML='<div class="ant-alert-error">private-err</div>';return;}
+      if (mode==='empty') return;
+      const link=document.createElement('a');
+      link.href=(mode==='cross'?'https://other.invalid':'')+'/api/v1/sqllab/export/'+(mode==='old'?'old':'fresh')+'/';
+      link.textContent='Download to CSV';
+      link.dataset.test='export-csv-button';
+      if(mode==='wrong') link.onclick=e=>{e.preventDefault();location.href='/api/v1/sqllab/export/other/';};
+      const code=document.createElement('code');
+      code.textContent=mode==='mismatch'?'unrelated query':job.sent;
+      result.append(code,link);
+    },130);
+  };
+};
+</script>

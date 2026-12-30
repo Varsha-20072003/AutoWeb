@@ -23,6 +23,7 @@ except ImportError:  # Python 3.10–3.12, limited to the ASCII path alphabet be
         return re.fullmatch(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", name.partition(".")[0].upper()) is not None
 
 PIN = ""  # Filled in the independently distributed release installer.
+RELEASE_TAB = "AutoWeb Releases 3.1"
 NOTES = ("autoweb1", "autoweb2", "autoweb3")
 LIMIT = 4 * 1024 * 1024
 RECEIPT = ".autoweb-release.json"
@@ -51,7 +52,7 @@ def api(note, endpoint, password, data=None):
     url = f"https://aiaska.me/api/note/{note}/{endpoint}"
     req = urllib.request.Request(url, headers={
         "X-Note-Password": password, "Accept": "application/json",
-        "User-Agent": "AutoWeb/3.0.9 (Python urllib)", "Content-Type": "application/json"
+        "User-Agent": "AutoWeb/3.1.0 (Python urllib)", "Content-Type": "application/json"
     }, data=canonical(data) if data is not None else None)
     with urllib.request.build_opener(NoRedirect).open(req, timeout=30) as response:
         raw = response.read(LIMIT + 1)
@@ -59,11 +60,32 @@ def api(note, endpoint, password, data=None):
         return json.loads(raw)
 
 
-def note_text(note, password):
-    # Fetch the release tab alone. Additional user tabs may be private or large.
-    tab = api(note, "tabs/t1/data", password)
-    require(tab.get("id") == "t1", f"Expected default tab t1 in {note}")
+def release_tab(note, password):
+    tabs = api(note, "tabs", password)["tabs"]
+    found = [t for t in tabs if t["title"] == RELEASE_TAB]
+    if not found:
+        return None
+    require(len(found) == 1 and found[0]["type"] == "text", f"Ambiguous release tab in {note}")
+    key = found[0]["id"]
+    require(re.fullmatch("t_[a-zA-Z0-9_-]{1,64}", key), "Invalid release tab ID")
+    return key
+
+
+def tab_text(note, password, key):
+    tab = api(note, f"tabs/{key}/data", password)
+    require(tab["id"] == key and (key == "t1" or tab["title"] == RELEASE_TAB),
+            f"Unexpected release tab in {note}")
     return tab["data"]["text"]
+
+
+def note_text(note, password, pin):
+    # 3.0.x and earlier stay in the original t1. Never concatenate release tabs.
+    key = release_tab(note, password)
+    if key:
+        current = tab_text(note, password, key)
+        if pin in current:
+            return current
+    return tab_text(note, password, "t1")
 
 
 def release_part(note, pin, contents):
@@ -88,7 +110,7 @@ def release_digest(value):
 
 def download(pin, password):
     pin = release_digest(pin)
-    parts = [release_part(note, pin, note_text(note, password)) for note in NOTES]
+    parts = [release_part(note, pin, note_text(note, password, pin)) for note in NOTES]
     require(len({version for version, _ in parts}) == 1, "Mixed release formats")
     body = "".join(text for _, text in parts)
     raw = base64.b64decode(body, validate=True)
@@ -270,7 +292,7 @@ def main():
     print("Success. Run python setup.py verify to check the installed files.")
     if args.sql_check:
         verify(root, pin)
-        print("Starting the verified SQL Lab check in a temporary browser profile.", flush=True)
+        print("Starting the verified SQL Lab check.", flush=True)
         status = subprocess.run([sys.executable, "-I", str(root / diagnostic), args.sql_check]).returncode
         if status:
             sys.exit("AutoWeb is installed. The SQL Lab check did not finish. You can rerun it separately.")

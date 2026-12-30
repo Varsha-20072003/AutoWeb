@@ -58,7 +58,7 @@
   },
   "labels": {
     "run": "^run(?: query)?$",
-    "selected": "^run selected(?: query| text| sql)?$",
+    "selected": "^run (?:selected|selection)(?: query| text| sql)?$",
     "stop": "^stop(?: query)?$",
     "newTab": "^(?:add|new) (?:query|tab)$",
     "limit": "^limit(?: *:)?(?: +[0-9 ,]+)?$",

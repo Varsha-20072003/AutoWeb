@@ -19,7 +19,7 @@ class ReleaseTests(unittest.TestCase):
         self.root = Path(tmp.name) / "AutoWeb"
 
     def download(self):
-        with patch.object(setup, "note_text", lambda name, _: self.parts[name]):
+        with patch.object(setup, "note_text", lambda name, _, pin: self.parts[name]):
             return setup.download(self.pin, "test")
 
     def test_install_update_rollback(self):
@@ -72,7 +72,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_source_install_and_pinned_update(self):
         with patch.object(setup, "doctor"), patch.object(setup.getpass, "getpass", return_value="test") as password, \
-             patch.object(setup, "note_text", lambda name, _: self.parts[name]), \
+             patch.object(setup, "note_text", lambda name, _, pin: self.parts[name]), \
              patch("builtins.input", return_value="  " + self.pin.upper() + "  ") as prompt:
             with patch("sys.argv", ["setup.py", "install", "--dest", str(self.root)]):
                 setup.main()
@@ -122,11 +122,13 @@ class ReleaseTests(unittest.TestCase):
     def test_publish_retries_idempotently(self):
         content = dict.fromkeys(setup.NOTES, "")
         def api(note, endpoint, password, data=None):
-            if endpoint == "tabs/t1/data":
-                return {"id": "t1", "data": {"text": content[note]}}
-            self.assertEqual(endpoint, "tabs/t1/append")
+            if endpoint == "tabs":
+                return {"tabs": [{"id": "t_rel", "title": setup.RELEASE_TAB, "type": "text"}]}
+            if endpoint == "tabs/t_rel/data":
+                return {"id": "t_rel", "title": setup.RELEASE_TAB, "data": {"text": content[note]}}
+            self.assertEqual(endpoint, "tabs/t_rel/append")
             content[note] += data["text"]
-            return {"ok": True}
+            return {"ok": True, "tabId": "t_rel"}
 
         with patch.object(setup, "api", api):
             publish.publish(self.parts, self.pin, "test")
@@ -134,19 +136,33 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(content, self.parts)
 
     def test_all_notes_checked_before_first_write(self):
-        with patch.object(setup, "note_text", side_effect=["", "", "unrelated material"]), \
+        with patch.object(setup, "release_tab", return_value="t_rel"), patch.object(setup, "tab_text", side_effect=["", "", "unrelated material"]), \
              patch.object(setup, "api") as api:
             with self.assertRaisesRegex(ValueError, "Unexpected content"):
                 publish.publish(self.parts, self.pin, "test")
             api.assert_not_called()
 
-    def test_note_text_default_tab(self):
-        with patch.object(setup, "api", return_value={"id": "t1", "data": {"text": "main"}}) as api:
-            self.assertEqual(setup.note_text("autoweb1", "pw"), "main")
-            api.assert_called_once_with("autoweb1", "tabs/t1/data", "pw")
-        with patch.object(setup, "api", return_value={"id": "other", "data": {"text": "private"}}):
-            with self.assertRaisesRegex(ValueError, "default tab t1"):
-                setup.note_text("autoweb1", "pw")
+    def test_legacy_and_current_tabs_are_separate(self):
+        tab = {"id": "t_rel", "type": "text", "title": setup.RELEASE_TAB}
+        tabs = {"tabs": [dict(tab, id="t_other", title="Output"), tab]}
+        current = dict(tab, data={"text": self.parts["autoweb1"]})
+        old = {"id": "t1", "data": {"text": "old"}}
+        for pin, expected in [(self.pin, current["data"]["text"]), ("0"*64, "old")]:
+            with patch.object(setup, "api", side_effect=[tabs, current, old]) as api:
+                self.assertEqual(setup.note_text("autoweb1", "pw", pin), expected)
+                calls = [call.args[1] for call in api.call_args_list]
+                self.assertEqual(calls, ["tabs", "tabs/t_rel/data"] + (["tabs/t1/data"] if expected == "old" else []))
+        with patch.object(setup, "api", side_effect=[{"tabs": []}, old]):
+            self.assertEqual(setup.note_text("autoweb1", "pw", self.pin), "old")
+        with patch.object(setup, "api", side_effect=[tabs, old]), self.assertRaisesRegex(ValueError, "Unexpected"):
+            setup.note_text("autoweb1", "pw", self.pin)
+
+    def test_refuse_ambiguous_or_missing_publish_tab(self):
+        tab = dict(id="t_rel", type="text", title=setup.RELEASE_TAB)
+        for tabs in ([], [tab, tab], [dict(tab, id="../other")], [dict(tab, type="table")]):
+            with patch.object(setup, "api", return_value={"tabs": tabs}) as api, self.assertRaises(ValueError):
+                publish.publish(self.parts, self.pin, "pw")
+            self.assertEqual(api.call_count, 1)
 
     def test_old_and_compressed_releases_share_digest_but_never_mix(self):
         expected = self.download()
@@ -173,7 +189,7 @@ class ReleaseTests(unittest.TestCase):
         self.parts, self.pin = publish.build(self.paths + [script])
         args = ["setup.py", "install", "--dest", str(self.root), "--sha256", self.pin]
         with patch.object(setup, "doctor"), patch.object(setup.getpass, "getpass", return_value="test"), \
-             patch.object(setup, "note_text", lambda name, _: self.parts[name]), \
+             patch.object(setup, "note_text", lambda name, _, pin: self.parts[name]), \
              patch.object(setup.subprocess, "run") as run:
             with patch("sys.argv", args):
                 setup.main()

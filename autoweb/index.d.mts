@@ -76,7 +76,7 @@ export interface Page extends Scope {
   pick(timeout?: number): Promise<{css:string; javascript:string; python:string}[] | null>;
   suggest(text: string): Promise<{css:string; score:number}[]>;
   dialog(accept?: boolean, promptText?: string, options?: {approval?:string}): Promise<void>;
-  download(trigger: Locator, name: string, options?: Action): Promise<string | undefined>;
+  download(trigger: Locator, name: string, options?: Action & {expectedUrl?: string}): Promise<string | undefined>;
   screenshot(name: string, options?: {approval?:string}): Promise<string | undefined>;
   activate(): Promise<unknown>;
   close(): Promise<void>;

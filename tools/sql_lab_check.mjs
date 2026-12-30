@@ -62,7 +62,7 @@ function inspect(expected, spec, menuOnly) {
   return {counts,labels,menu,options};
 }
 
-function labOrigin(address) {
+export function labOrigin(address) {
   if (!URL.canParse(address)) return null;
   const url=new URL(address);
   if (url.username || url.password) return null;
