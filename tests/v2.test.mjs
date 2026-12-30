@@ -52,7 +52,7 @@ test('AutoWeb v2 workflows',async t=>{
     for (const language of ['python','javascript']) {
       const script = generate(flow,language,browser);
       assert.match(script,/AW_field_1/);
-      const check = language === 'python' ? spawnSync(process.platform==='win32'?'python':'python3',
+      const check = language === 'python' ? spawnSync(process.env.AUTOWEB_PYTHON || (process.platform==='win32'?'python':'python3'),
         ['-c','import sys,ast;ast.parse(sys.stdin.read())'],{input:script}) :
         spawnSync(process.execPath,['--input-type=module','--check'],{input:script});
       assert.equal(check.status,0,check.stderr?.toString());

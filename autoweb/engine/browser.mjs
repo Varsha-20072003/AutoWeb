@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { rm } from 'node:fs/promises';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, realpathSync, writeFileSync, readFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -10,6 +11,22 @@ import { guard, pause } from './operation.mjs';
 import { runJobs } from './tasks.mjs';
 
 const win = process.platform === 'win32';
+const locked = error => error.code === 'EBUSY' || error.code === 'EPERM';
+
+// Wait out short file locks without accepting stale DevTools endpoints.
+async function removeMarker(path, name, deadline) {
+  for (let attempt=0; ; attempt++) {
+    try { return rmSync(path, {force:true}); }
+    catch (error) {
+      if (!locked(error)) throw error;
+      const delay = 50 * (attempt + 1);
+      check(attempt < 8 && Date.now() + delay < deadline, 'Launch',
+        name + ' is locked. Close the previous AutoWeb session and retry.');
+      await sleep(delay);
+    }
+  }
+}
+
 export function detect() {
   const dirs = ['ProgramFiles', 'ProgramFiles(x86)', 'LOCALAPPDATA']
     .map(key => process.env[key]).filter(Boolean);
@@ -46,7 +63,8 @@ export class Browser {
       await browser.#start();
       return browser;
     } catch (error) {
-      await browser.close();
+      try { await browser.close(); }
+      catch (cleanupError) { error.message += ' Cleanup also failed. ' + cleanupError.message; }
       throw error;
     }
   }
@@ -64,7 +82,10 @@ export class Browser {
 
   async #start() {
     check(typeof WebSocket === 'function', 'Runtime', 'Use Node.js 22.4+ with built-in WebSocket support');
-    const { browser = win ? 'edge' : 'chrome', executable, profile = 'default', headless = false } = this.options;
+    const { browser = win ? 'edge' : 'chrome', executable, profile = 'default', headless = false,
+      launchTimeout = 30000 } = this.options;
+    check(Number.isInteger(launchTimeout) && launchTimeout > 0 && launchTimeout <= 3600000,
+      'Options', 'Launch timeout must be 1–3600000 ms');
     const installed = detect();
     check(Object.hasOwn(installed, browser), 'Browser', 'Choose edge, chrome or chromium');
     const path = executable ? resolve(executable) : installed[browser];
@@ -77,15 +98,16 @@ export class Browser {
       throw new AutoWebError('Profile', 'Profile busy or unavailable. Close its other session first');
     }
     const portFile = join(dir, 'DevToolsActivePort');
-    const cleanup = () => {
+    const cleanup = async () => {
       if (this.detached) return;
-      else if (profile === null) rmSync(dir, { force: true, recursive: true, maxRetries: 10, retryDelay: 100 });
-      else rmSync(lock, { force: true });
+      if (profile === null) await rm(dir, { force: true, recursive: true, maxRetries: 10, retryDelay: 100 });
+      else await removeMarker(lock, 'Profile lock', Date.now()+2000);
     };
     this.unlock = () => rmSync(lock, { force: true });
-    let exitCode;
+    const until = Date.now() + launchTimeout;
+    let exitCode, exitSignal, spawnError;
     try {
-      rmSync(portFile, { force: true });
+      await removeMarker(portFile, 'DevToolsActivePort', until);
       const args = [
         '--user-data-dir=' + dir, '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
         '--no-first-run', '--no-default-browser-check',
@@ -93,35 +115,45 @@ export class Browser {
       ];
       this.child = spawn(path, args, { stdio: 'ignore', windowsHide: headless });
     } catch (error) {
-      cleanup();
+      await cleanup();
       throw error;
     }
     this.exited = new Promise(resolveExit => {
-      this.child.once('error', () => { this.failed = true; });
-      this.child.once('close', code => {
+      this.child.once('error', error => { spawnError = error.code || 'unknown'; });
+      this.child.once('close', async (code, signal) => {
         exitCode = code;
+        exitSignal = signal;
         this.ended = true;
+        this.cancel();
         this.transport?.shutdown();
-        try { cleanup(); } catch { this.cleanupFailed = true; }
+        try { await cleanup(); } catch { this.cleanupFailed = true; }
         resolveExit();
       });
     });
-    const until = Date.now() + (this.options.launchTimeout ?? 30000);
-    while (Date.now() < until && !this.ended && !this.failed) {
+    let connectionFailed = false;
+    while (Date.now() < until && !this.ended && !spawnError) {
       let data;
       try { data = readFileSync(portFile, 'utf8'); } catch (error) {
-        if (!['ENOENT', 'EBUSY', 'EPERM'].includes(error.code)) throw error;
+        if (error.code !== 'ENOENT' && !locked(error)) throw error;
       }
       const match = /^(\d+)\r?\n(\/devtools\/browser\/[a-z0-9-]+)$/i.exec(data?.trim());
-      if (match) {
-        this.transport = await Transport.connect('ws://127.0.0.1:' + match[1] + match[2], Math.max(this.timeout, 15000));
-        break;
+      const remaining = until - Date.now();
+      if (match && remaining > 0) {
+        try {
+          this.transport = await Transport.connect('ws://127.0.0.1:' + match[1] + match[2],
+            Math.min(remaining, Math.max(this.timeout, 15000)), this.signal);
+          break;
+        } catch (error) {
+          if (error.code !== 'Connection') throw error;
+          connectionFailed = true;
+        }
       }
-      await sleep(60);
+      if (!this.ended) await sleep(Math.min(connectionFailed ? 250 : 60, Math.max(0,until-Date.now())));
     }
-    const launchReason = this.failed ? 'could not spawn browser' :
-      this.ended ? `browser exited early (code ${exitCode ?? 'unknown'})` :
-      'timed out waiting for DevTools';
+    const launchReason = spawnError ? 'could not spawn browser (' + spawnError + ')' :
+      this.ended ? 'browser exited early (code ' + (exitCode ?? exitSignal ?? 'unknown') + ')' :
+      connectionFailed ? 'DevTools port appeared but the connection failed' :
+      'timed out waiting for DevToolsActivePort';
     check(this.transport, 'Launch',
       `Browser failed to start local DevTools (${launchReason}). Check executable, profile, display and managed policy`);
     this.transport.on('disconnect', () => this.cancel());
@@ -133,11 +165,15 @@ export class Browser {
         this.#sessions.get(session)?.event(method, data);
       }
     });
-    await this.transport.send('Browser.getVersion');
+    const initialize = (method, params) => {
+      const remaining = until - Date.now();
+      check(remaining > 0, 'Launch', 'DevTools connected but browser setup exceeded the launch timeout');
+      return this.transport.send(method, params, undefined, Math.min(remaining,15000));
+    };
+    await initialize('Browser.getVersion');
     const downloadPath = this.policy.downloadDir;
-    await this.transport.send('Browser.setDownloadBehavior', downloadPath && !this.policy.dryRun ?
+    await initialize('Browser.setDownloadBehavior', downloadPath && !this.policy.dryRun ?
       { behavior: 'allowAndName', downloadPath, eventsEnabled: true } : { behavior: 'deny' });
-    await this.pages();
   }
 
   check() {
@@ -172,15 +208,28 @@ export class Browser {
       this.#sessions.delete(sessionId);
       this.#pages.delete(info.targetId);
     }, { once: true });
-    try { await page.init(); } catch (error) { page.dispose(); throw error; }
+    try {
+      await page.init();
+      check(!page.signal.aborted, 'Protocol', 'Target closed during initialization');
+    } catch (error) {
+      page.dispose();
+      await this.transport.send('Target.detachFromTarget', {sessionId}, undefined, 1500).catch(()=>{});
+      throw error;
+    }
     return page;
   }
 
   async pages() {
+    // Enumerate only on request. Managed startup tabs can still be changing their URL.
     this.check();
     const { targetInfos } = await this.transport.send('Target.getTargets');
-    const targets=targetInfos.filter(t=>t.type==='page' &&
-      (!t.url || t.url==='about:blank' || /^https?:\/\//i.test(t.url)) && !this.#closing.has(t.targetId));
+    const targets=targetInfos.filter(t=>{
+      if (t.type!=='page' || this.#closing.has(t.targetId)) return false;
+      if (t.url==='about:blank') return true;
+      if (!/^https?:\/\//i.test(t.url)) return false;
+      try { this.policy.verify(t.url); return true; }
+      catch { return false; }
+    });
     const pages=await Promise.all(targets.map(async t=>{
       try {return await this.#attach(t);}
       catch (e) {
@@ -208,7 +257,13 @@ export class Browser {
     this.check();
     const { targetId } = await this.withPointer(()=>
       this.transport.send('Target.createTarget', { url: 'about:blank', newWindow }));
-    return this.#attach({ targetId, url: 'about:blank' });
+    try {
+      return await this.#attach({ targetId, url: 'about:blank' });
+    } catch (error) {
+      // Only newPage owns this target. Leave pre-existing tabs open.
+      await this.closeTab(targetId).catch(()=>{});
+      throw error;
+    }
   }
 
   async runWorkflow(flow,options) {

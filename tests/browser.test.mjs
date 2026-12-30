@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import fs, { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { setTimeout as delay } from 'node:timers/promises';
+import { AutoWebError, Transport } from '../autoweb/engine/transport.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Browser, collect, readData, writeData } from '../autoweb/index.mjs';
+import { Browser, collect, detect, readData, writeData } from '../autoweb/index.mjs';
 import { fixture } from './server.mjs';
 
 const browser = process.env.AUTOWEB_BROWSER ?? (process.platform === 'win32' ? 'edge' : 'chromium');
@@ -17,6 +20,35 @@ test('browser suite', async t => {
   t.after(() => b.close());
   const p = await b.newPage();
   await p.goto(url);
+  await t.test('ignore internal, uninitialized and unrelated startup tabs', async t=>{
+    const send = b.transport.send.bind(b.transport);
+    const urls = ['chrome-extension://demo/page','extension://demo/page','edge://settings',
+      'chrome://newtab','devtools://inspector','','https://unrelated.example/'];
+    t.mock.method(b.transport,'send',async (method,...args)=>{
+      if (method !== 'Target.getTargets') return send(method,...args);
+      const targetInfos = urls.map((url,i)=>({type:'page', targetId:'other'+i, url}));
+      return {targetInfos:[...targetInfos,{type:'page',targetId:p.id,url}]};
+    });
+    assert.deepEqual((await b.pages()).map(tab=>tab.id),[p.id]);
+  });
+  await t.test('failed initialization detaches the session and closes only the newly created tab', async t=>{
+    const send = b.transport.send.bind(b.transport);
+    let closed, created, detached;
+    t.mock.method(b.transport, 'send', async (method,params,session,timeout)=>{
+      if (method==='Page.getFrameTree') {
+        assert.ok(timeout>=15000);
+        throw new AutoWebError('Timeout','Simulated slow tab');
+      }
+      if (method==='Target.closeTarget') closed=params.targetId;
+      if (method==='Target.detachFromTarget') detached=params.sessionId;
+      const reply=await send(method,params,session,timeout);
+      if (method==='Target.createTarget') created=reply.targetId;
+      return reply;
+    });
+    await assert.rejects(b.newPage(),{code:'Timeout'});
+    assert.ok(detached && created && created!==p.id);
+    assert.equal(closed,created);
+  });
   await t.test('form and delayed response', async () => {
     assert.equal(await p.title(),'AutoWeb fixture');
     await p.label('Name').fill('Zoë');
@@ -104,6 +136,45 @@ test('browser suite', async t => {
   });
 });
 
+test('recover from a port file lock and one refused connection without relaunching',async t=>{
+  const remove=fs.rmSync;
+  const connect=Transport.connect.bind(Transport);
+  let removals=0, connects=0;
+  t.mock.method(fs,'rmSync',(path,options)=>{
+    if (String(path).endsWith('DevToolsActivePort') && removals++===0)
+      throw Object.assign(new Error('Transient lock'),{code:'EBUSY'});
+    return remove(path,options);
+  });
+  syncBuiltinESMExports();
+  t.mock.method(Transport,'connect',async (...args)=>{
+    if (connects++===0) throw new AutoWebError('Connection','Transient refusal');
+    return connect(...args);
+  });
+  try {
+    const b=await Browser.launch(base);
+    t.after(()=>b.close());
+    assert.ok(removals>=2 && connects>=2);
+    assert.ok(!b.child.spawnargs.some(arg=>arg.startsWith('--disable-extensions')));
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
+test('slow tab creation has a separate budget from navigation, bounded by the workflow',async()=>{
+  const { runWorkflow }=await import('../autoweb/engine/workflow.mjs');
+  let visits=0, closes=0;
+  const fake={timeout:40,async newPage(){
+    await delay(90);
+    return {async goto(){visits++;},async close(){closes++;}};
+  }};
+  const flow={url:'https://example.com',version:1,steps:[]};
+  await runWorkflow(fake,flow);
+  await assert.rejects(runWorkflow(fake,flow,{timeout:30}),{code:'Timeout'});
+  assert.equal(visits,1);
+  assert.equal(closes,2);
+});
+
 test('dry run',async t=>{
   const {url,server}=await fixture();
   t.after(()=>server.close());
@@ -122,11 +193,13 @@ test('persistent profile, competing launch and restart', async t => {
   // Isolate the persistent test profile from user-managed profiles.
   const root=mkdtempSync(join(tmpdir(),'autoweb-profile-'));
   const key=process.platform === 'win32' ? 'LOCALAPPDATA' : 'HOME';
+  // Resolve a per-user Edge/Chrome install before isolating the profile path.
+  const executable=detect()[browser];
   const old=process.env[key];
   process.env[key]=root;
   let b;
   try {
-    const opts={...base, profile:'profile-test'};
+    const opts={...base, executable, profile:'profile-test'};
     b=await Browser.launch(opts);
     await assert.rejects(Browser.launch(opts),{code:'Profile'});
     let p=await b.newPage();

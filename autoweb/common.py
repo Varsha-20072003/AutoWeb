@@ -84,9 +84,9 @@ def write_data(path, data, *, safe_csv=False):
 
 
 def options(browser, profile, headless, executable, timeout, origins, approvals,
-            upload_dir, download_dir, artifact_dir, dry_run, log, strict):
+            upload_dir, download_dir, artifact_dir, dry_run, log, strict, launch_timeout):
     return dict(browser=browser, profile=profile, headless=headless,
-                executable=str(executable) if executable else None,
+                executable=str(executable) if executable else None, launchTimeout=launch_timeout,
                 timeout=timeout, origins=origins, approvals=approvals, dryRun=dry_run, log=bool(log), strict=bool(strict),
                 uploadDir=str(upload_dir) if upload_dir else None,
                 downloadDir=str(download_dir) if download_dir else None,

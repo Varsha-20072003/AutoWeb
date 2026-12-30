@@ -23,8 +23,11 @@ async function main([command, ...args]) {
     return studioCommand(name ?? (process.platform === 'win32' ? 'edge' : 'chromium'),url,args.filter(v=>v.startsWith('--')));
   }
   if (command === 'doctor') {
+    if (args.some(v=>v.startsWith('--') && !['--visible','--accessibility'].includes(v)))
+      throw Error('Supported doctor options are --visible and --accessibility');
+    if (!name && args.includes('--visible')) throw Error('Choose edge, chrome or chromium for a visible check');
     console.log('Node', process.version, process.platform, detect());
-    if (process.platform === 'win32') {
+    if (args.includes('--accessibility')) {
       try { console.log('Accessibility', await windowControl()); }
       catch (e) { console.log('Optional accessibility adapter unavailable:', e.message); }
     }
@@ -32,13 +35,20 @@ async function main([command, ...args]) {
   } else if (command !== 'pick' || !name || !url) {
     throw new Error('Usage: node autoweb/cli.mjs doctor [edge|chrome|chromium] | pick <browser> <url> | record <browser> <url> [prefix] | studio [browser] [workflow.json|project] | project init|check|run|history|schedule|migrate | secret set|delete | recovery <directory>');
   }
-  const browser = await Browser.launch({ browser:name, headless:command === 'doctor',
+  const browser = await Browser.launch({ browser:name, headless:command === 'doctor' && !args.includes('--visible'),
     profile:command === 'doctor' ? null : 'default' });
   const interrupt = () => browser.cancel();
   process.once('SIGINT', interrupt);
   try {
-    if (command === 'doctor') console.log('Connected to local DevTools');
-    else {
+    if (command === 'doctor') {
+      const tab = await browser.newPage();
+      if (args.includes('--visible')) {
+        console.log('Checking the visible browser window for three seconds. Keep it open.');
+        await new Promise(resolve=>setTimeout(resolve,3000));
+      }
+      await tab.frameInfo();
+      console.log('Connected to local DevTools');
+    } else {
       const page = await browser.newPage();
       await page.goto(url);
       console.log('Hover, then click to inspect a control. Escape cancels.');

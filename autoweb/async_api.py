@@ -197,10 +197,10 @@ class AsyncPage(Scope[AsyncLocator], _Calls):
 class AsyncBrowser:
     """Use async with to open and clean up an owned browser. Timeouts are in milliseconds."""
     def __init__(self, browser="edge", *, profile="default", headless=False,
-                 executable=None, timeout=10000, origins=None, approvals=None,
+                 executable=None, timeout=10000, launch_timeout=30000, origins=None, approvals=None,
                  upload_dir=None, download_dir=None, artifact_dir=None, dry_run=False, log=False, strict=False):
         self.options = options(browser, profile, headless, executable, timeout, origins,
-                               approvals, upload_dir, download_dir, artifact_dir, dry_run, log, strict)
+                               approvals, upload_dir, download_dir, artifact_dir, dry_run, log, strict, launch_timeout)
         self._bridge = None
 
     async def _call(self, method, *args):

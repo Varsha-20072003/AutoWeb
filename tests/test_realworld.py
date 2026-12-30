@@ -9,10 +9,16 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from autoweb import AutoWebError, Browser, read_data, write_data
+from autoweb import AsyncBrowser, AutoWebError, Browser, read_data, write_data
 
 
 class InstallTests(unittest.TestCase):
+    def test_launch_timeout_is_independent_from_actions(self):
+        for cls in (Browser, AsyncBrowser):
+            browser = cls(timeout=2000, launch_timeout=45000)
+            self.assertEqual(browser.options["launchTimeout"], 45000)
+            self.assertEqual(browser.options["timeout"], 2000)
+
     def test_cli_explains_missing_node(self):
         result = subprocess.run([sys.executable, "-m", "autoweb", "doctor"],
                                 env={**os.environ, "PATH": ""}, text=True, capture_output=True)

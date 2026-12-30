@@ -59,10 +59,11 @@ export async function studioCommand(name, path, flags) {
     browser = await Browser.launch({browser:name, origins:[origin],dryRun:!!project?.checkpoint,strict:flow.strict || flags.includes('--strict'),
       approvals:{[origin]:(process.env.AW_APPROVALS || '').split(',')},headless:flags.includes('--headless'),
       downloadDir:project?.downloadDir,profile:example ? null : 'default'});
-    app = await studio(browser,flow,{screenshots:flags.includes('--screenshots'),
+    app = await studio(browser,flow,{screenshots:flags.includes('--screenshots'),closeOnStop:true,
       rows:project?.rows,checkpoint:project?.checkpoint});
     if (example) await app.session.command({command:'set',name:'product',value:'Desk lamp'});
-    console.log('Target browser window opened — keep it open while using Studio.');
+    browser.check();
+    if (!flags.includes('--headless')) console.log('Keep the target browser window open while using Studio.');
     console.log('Open this private Studio URL in a separate local browser tab (Ctrl+C ends the session):');
     console.log(app.url);
     const reason = await Promise.race([

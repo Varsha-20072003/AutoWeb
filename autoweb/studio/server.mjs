@@ -95,6 +95,7 @@ export async function studio(browser, flow, options) {
       await session.command(action);
       if (action.command==='stop') token=null;
       end(200,session.state());
+      if (action.command==='stop' && options?.closeOnStop) server.close();
     } catch (e) { end(400,{error:e.code || 'Invalid request'}); }
   });
   const expiry=setInterval(()=>{
@@ -108,7 +109,7 @@ export async function studio(browser, flow, options) {
   server.once('close',()=>{
     clearInterval(expiry);
     token=null;
-    session.command({command:'stop'}).catch(()=>{});
+    if (session.status!=='stopped') session.command({command:'stop'}).catch(()=>{});
   });
   return {server,session,url:origin+'/#'+token};
 }

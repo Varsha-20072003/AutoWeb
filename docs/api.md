@@ -8,7 +8,9 @@ Use a named profile to retain local browser state, including authorized sign-ins
 
 A profile belongs to one running session. A second launch with the same profile fails. After a crash, remove a stale .autoweb.lock only after confirming that both the session and browser are closed. Set profile=None in Python or profile:null in JS to discard the profile on close. headless defaults to false. executable accepts a trusted explicit browser path. All timeouts and intervals are in milliseconds.
 
-Use pages() to list attached tabs including the initial blank tab. new_page(new_window=True) or newPage({newWindow:true}) opens a separate window. Use activate(), close(), goto(url), back(), forward(), reload(), url() and title(). JS restart() returns a replacement browser. Python restart() reopens the same wrapper. Reacquire pages afterwards. disconnect() leaves a visible persistent browser open. Close it manually before reusing the profile.
+The startup deadline is 30000 ms by default. Set `launch_timeout` in Python or `launchTimeout` in JavaScript separately from the action timeout. A fresh tab has at least 15000 ms for its initial DevTools commands. Explicit workflow and step deadlines still apply.
+
+Use pages() to attach to blank tabs and HTTP(S) pages permitted by the configured origins. Internal browser pages, extension URLs and targets with an empty URL are skipped. new_page(new_window=True) or newPage({newWindow:true}) opens a separate window. Use activate(), close(), goto(url), back(), forward(), reload(), url() and title(). JS restart() returns a replacement browser. Python restart() reopens the same wrapper. Reacquire pages afterwards. disconnect() leaves a visible persistent browser open. Close it manually before reusing the profile.
 
 ## Actions
 

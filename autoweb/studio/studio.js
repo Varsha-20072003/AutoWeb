@@ -8,7 +8,7 @@ if (hashToken) {
 }
 const token = hashToken || (() => { try { return sessionStorage.getItem(storageKey) || ''; } catch { return ''; } })();
 const clearToken = () => { try { sessionStorage.removeItem(storageKey); } catch {} };
-let revision = -1, lastStep = -1, failures = 0, lastPing = 0;
+let revision = -1, lastStep = -1, disconnectedAt = null, lastPing = 0;
 function node(tag, text) {
   const item = document.createElement(tag);
   item.textContent = text;
@@ -17,7 +17,8 @@ function node(tag, text) {
 
 async function request(path, body) {
   const response = await fetch(path, {
-    headers:{...(path==='/state'?{'X-AutoWeb-Revision':String(revision)}:{}),Authorization:'Bearer '+token, 'Content-Type':'application/json'},
+    signal:path==='/state' ? AbortSignal.timeout(5000) : undefined,
+    headers:{...(path==='/state' && disconnectedAt===null ? {'X-AutoWeb-Revision':String(revision)}:{}),Authorization:'Bearer '+token, 'Content-Type':'application/json'},
     method:body ? 'POST':'GET', body:body && JSON.stringify(body)
   });
   if (!response.ok) {
@@ -32,17 +33,25 @@ async function request(path, body) {
 }
 
 function heartbeat() {
-  if (!token || get('status').dataset.state==='stopped' || Date.now()-lastPing<30000) return;
+  if (!token || ['offline','stopped'].includes(get('status').dataset.state) || Date.now()-lastPing<30000) return;
   lastPing = Date.now();
-  fetch('/ping',{method:'POST',headers:{Authorization:'Bearer '+token}}).catch(()=>{});
+  fetch('/ping',{method:'POST',signal:AbortSignal.timeout(5000),headers:{Authorization:'Bearer '+token}}).catch(()=>{});
 }
 window.addEventListener('pointerdown', heartbeat, {passive:true});
 window.addEventListener('keydown', heartbeat, {passive:true});
 
 async function send(command, options = {}) {
+  if (disconnectedAt!==null && !['stop','pause'].includes(command)) {
+    get('notice').textContent = 'Wait for Studio to reconnect and check the current step.';
+    return false;
+  }
   get('notice').textContent = '';
   try { render(await request('/command',{command,...options})); return true; }
-  catch (error) { get('notice').textContent = error.message; }
+  catch (error) {
+    if (error.status===403) return expired();
+    get('notice').textContent = error.status ? error.message :
+      'Command response lost. Check the target and current step before continuing.';
+  }
 }
 for (const cmd of ['run','step','pause','retry','stop','pick']) get(cmd).onclick = () => send(cmd);
 
@@ -80,7 +89,7 @@ function variables(items) {
 }
 
 function render(state) {
-  if (state.revision <= revision) return;
+  if (state.revision < revision || (state.revision===revision && !state.steps)) return;
   revision = state.revision;
   const {steps,index,status} = state;
   get('build').disabled=status!=='ready';
@@ -160,32 +169,37 @@ function render(state) {
   }));
 }
 function offline(message) {
+  get('status').dataset.state = 'offline';
   get('status').textContent = 'Offline';
   document.querySelector('img').removeAttribute('src');
   get('variables').replaceChildren();
   get('notice').textContent = message;
   for (const button of document.querySelectorAll('button')) button.disabled = true;
 }
+function expired() {
+  clearToken();
+  offline('Session ended or invalid link. Use the full URL printed by the CLI, or start Studio again.');
+}
 async function refresh() {
+  const status = get('status');
+  if (['stopped','offline'].includes(status.dataset.state)) return;
   if (!token) return offline('Missing session token. Open the full Studio URL (including #...) printed in the terminal.');
   try {
-    render(await request('/state'));
-    if (failures) {
-      failures = 0;
-      get('status').textContent = get('status').dataset.state || 'ready';
-    }
-    if (get('status').dataset.state!=='stopped') setTimeout(refresh,document.hidden?2000:350);
+    const state = await request('/state');
+    if (['stopped','offline'].includes(status.dataset.state)) return;
+    render(state);
+    disconnectedAt = null;
+    if (status.dataset.state!=='stopped') setTimeout(refresh,document.hidden?2000:350);
   } catch (error) {
-    if (get('status').dataset.state==='stopped') return;
-    if (error.status === 403) {
-      clearToken();
-      return offline('Session ended or invalid link. Open the full URL printed by the CLI, or start Studio again.');
-    }
-    if (++failures < 5) {
-      get('status').textContent = 'Reconnecting…';
-      return setTimeout(refresh, 750);
-    }
-    offline('Studio server disconnected (the target browser window may have been closed). Run python -m autoweb studio again.');
+    if (['stopped','offline'].includes(status.dataset.state)) return;
+    if (error.status===403) return expired();
+    // Retry only status reads. A command whose reply was lost may have run.
+    disconnectedAt ??= Date.now();
+    const elapsed = Date.now()-disconnectedAt;
+    if (elapsed>=30000) return offline('Connection lost. If Studio is still running, refresh this tab. Otherwise restart Studio from the terminal.');
+    status.textContent = 'Reconnecting…';
+    get('run').disabled = get('step').disabled = true;
+    setTimeout(refresh,elapsed<5000 ? 750 : 2000);
   }
 }
 refresh();

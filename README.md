@@ -1,11 +1,11 @@
-# AutoWeb 3.0.5
+# AutoWeb 3.0.6
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
 ## Fixes since 3.0.0
 
-- Improved Windows Edge and Chrome compatibility under managed browser policies: uses only minimal standard launch flags (never disables managed extensions), ignores `extension://` and internal browser tabs in `pages()`, avoids hiding visible windows (`windowsHide: headless`), handles transient Windows `DevToolsActivePort` locks (`EBUSY`/`EPERM`), extends launch and tab-init timeouts, and caps parallel test launches in `tools/validate.py`.
-- Studio now keeps its per-tab session token in `sessionStorage` so refreshing the tab stays connected, retries transient disconnects, refreshes idle timeout during user activity (60 min default), and prints why a session ended. Includes a [Copilot handover guide](docs/copilot-handover.md).
+- Browser launch waits for the local DevTools connection and leaves startup tabs alone. Short file locks and connection refusals get bounded retries. Failed tab setup releases the session and closes any new tab it created.
+- Studio recovers from interrupted status checks. Stop ends the CLI session and releases the local server. The [Copilot handover guide](docs/copilot-handover.md) includes a Windows walkthrough.
 - The installer checks Windows filenames without a deprecated Python API, validates the release checksum format before asking for the notepad password, and reads the default `t1` tab cleanly if extra note tabs exist. [Upgrade an installed copy](docs/distribution.md#updating-from-302).
 - When a background tab needs a click, AutoWeb activates it and checks the target again. Pointer actions take turns while independent reads can run concurrently.
 - Missing write receipts now require review. A saved read-only job can fetch its result again.
@@ -55,7 +55,7 @@ See the [v2 walkthrough](docs/v2.md) for examples, limits and safety settings.
 
 Python alone can run `read_data`, `write_data`, `iter_data`, `write_rows` and `write_workbook`. Basic XLSX files work without Microsoft Excel. Browser control, Studio, project commands, workflow helpers, `prepare_rows` and batch recovery use Node.js. No JavaScript authoring, WebDriver or browser extension is required.
 
-**Offline ZIP** — Extract the entire archive, open PowerShell in the folder containing `setup.py` and the `AutoWeb` subfolder and run these checks.
+**Offline ZIP** — Extract the entire archive, open Command Prompt in the folder containing `setup.py` and the `AutoWeb` subfolder and run these checks.
 
 ```powershell
 python setup.py verify
@@ -78,7 +78,7 @@ python -m autoweb doctor edge
 
 The release installer prompts for the shared note password. It checks an embedded release digest before writing files. The **source** copy of setup.py requires a trusted digest supplied separately. See [Distribution](docs/distribution.md). If you already have a checkout, skip installation and run the final command in its root.
 
-Use `doctor chrome` for Google Chrome. The probe launches a temporary headless profile and verifies a live connection. A managed browser may allow the DevTools UI while blocking programmatic control. If blocked, stop and check with your administrator.
+Use `doctor chrome` for Google Chrome. Doctor opens a temporary headless profile and checks a fresh tab. Run `python -m autoweb doctor edge --visible` to test a visible window for three seconds. The optional Windows accessibility probe runs only when explicitly requested with `--accessibility` and requires permitted PowerShell access. A managed browser may allow the DevTools UI while blocking programmatic control. If blocked, stop and check with your administrator.
 
 ## Try Studio
 
@@ -135,6 +135,6 @@ Run from the root. Browser tests start local HTTP fixtures and use temporary pro
 python tools/validate.py edge chrome
 ```
 
-Use `python tools/validate.py chromium` on Linux or pass one installed browser name. Run `node tools/benchmark.mjs` to measure your machine.
+Use `python tools/validate.py edge --serial` to run one Node test file at a time on a busy laptop. Use `python tools/validate.py chromium` on Linux or pass one installed browser name. Run `node tools/benchmark.mjs` to measure your machine.
 
 The original in-page demo is retained in tests/site as a regression fixture. It is independent of the automation engine.

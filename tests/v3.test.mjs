@@ -65,7 +65,7 @@ test('generated workflows require explicit dataset and download directories',()=
     const script=generate(flow,language,browser);
     assert.match(script,/AW_DATA/);
     assert.match(script,/AW_DOWNLOAD_DIR/);
-    const cmd=language==='python'?[process.platform==='win32'?'python':'python3','-c','import sys,ast;ast.parse(sys.stdin.read())']:
+    const cmd=language==='python'?[process.env.AUTOWEB_PYTHON || (process.platform==='win32'?'python':'python3'),'-c','import sys,ast;ast.parse(sys.stdin.read())']:
       [process.execPath,'--input-type=module','--check'];
     assert.equal(spawnSync(cmd[0],cmd.slice(1),{input:script}).status,0);
   }
@@ -90,7 +90,7 @@ test('v3 generated scripts parse and reference runtime inputs',()=>{
   for (const language of ['python','javascript']) {
     const script=generate(flow,language,browser);
     assert.match(script,/AW_label/);
-    const cmd=language==='python'?[process.platform==='win32'?'python':'python3','-c','import sys,ast;ast.parse(sys.stdin.read())']:
+    const cmd=language==='python'?[process.env.AUTOWEB_PYTHON || (process.platform==='win32'?'python':'python3'),'-c','import sys,ast;ast.parse(sys.stdin.read())']:
       [process.execPath,'--input-type=module','--check'];
     assert.equal(spawnSync(cmd[0],cmd.slice(1),{input:script}).status,0);
   }

@@ -64,7 +64,7 @@ export class Session extends Machine {
       this.repairs=[];
       this.locator=null;
       this.inputs.clear();
-      this.log('Stopped. Close Studio to end this session.');
+      this.log('Session stopped. You can close this tab.');
       this.output=[];
       this.review=null;
       await this.close();

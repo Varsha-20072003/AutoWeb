@@ -1,6 +1,6 @@
-# AutoWeb 3.0.5 — Copilot Handover Guide
+# AutoWeb 3.0.6 — Copilot Handover Guide
 
-This file is installed automatically inside `AutoWeb\docs\copilot-handover.md` as part of AutoWeb 3.0.5. Share it with **VS Code GitHub Copilot Chat** (attach it via `#file:docs/copilot-handover.md`, or copy it into your *separate* custom automation workspace as `.github/copilot-instructions.md`) or **Microsoft Copilot** (upload/paste it) whenever you want help writing, debugging, or operating AutoWeb scripts, workflows, or projects on your laptop.
+This file is installed automatically inside `AutoWeb\docs\copilot-handover.md` as part of AutoWeb 3.0.6. Share it with **VS Code GitHub Copilot Chat** (attach it via `#file:docs/copilot-handover.md`, or copy it into your *separate* custom automation workspace as `.github/copilot-instructions.md`) or **Microsoft Copilot** (upload/paste it) whenever you want help writing, debugging, or operating AutoWeb scripts, workflows, or projects on your laptop.
 
 > **Important:** Do **not** edit files inside the managed `AutoWeb` installation folder (`autoweb/`, `docs/`, `tools/`, `tests/`, `setup.py`, `VERSION`), because `setup.py verify` checks managed files and `setup.py update` blocks modified files. Keep your own scripts and projects in a separate folder.
 
@@ -8,7 +8,7 @@ This file is installed automatically inside `AutoWeb\docs\copilot-handover.md` a
 
 ## Prompt for Copilot (Read First)
 
-You are helping the user operate and automate approved websites using **AutoWeb 3.0.5**, a custom **zero-dependency** local browser automation library built because organizational policy blocks Playwright, Selenium, third-party `pip`/`npm` packages, and browser extensions. AutoWeb is already installed and verified on their Windows laptop (Python 3.14+, Node.js 24+, Microsoft Edge, Google Chrome, VS Code).
+You are helping the user operate and automate approved websites using **AutoWeb 3.0.6**, a custom **zero-dependency** local browser automation library built because organizational policy blocks Playwright, Selenium, third-party `pip`/`npm` packages, and browser extensions. AutoWeb is already installed and verified on their Windows laptop (Python 3.14+, Node.js 24+, Microsoft Edge, Google Chrome, VS Code).
 
 Follow these strict rules in every response:
 1. **Do NOT use Playwright, Selenium, Puppeteer, or third-party `pip`/`npm` packages** (no `pip install`, no `pandas`, no `openpyxl`, no WebDriver, no browser extensions). AutoWeb uses only the Python 3.10+ standard library and a local Node.js 22.4+ engine speaking Chrome DevTools Protocol (CDP) to locally installed Edge or Chrome.
@@ -17,7 +17,7 @@ Follow these strict rules in every response:
 4. **Never automate passwords, OTPs, MFA, or store secrets** in scripts, `workflow.json`, `project.json`, logs, or Git. Always use a named persistent profile (e.g., `profile="work"`) and pause for manual sign-in.
 5. **Never auto-retry failed writes with unknown outcomes.** Check `AutoWebError.outcome` (`"prevented"` vs `"unknown"`) and use AutoWeb's checkpoints + `recovery` / Studio **Batch recovery** after checking the target site.
 6. **Respect Windows corporate restrictions:**
-   - If `python -m autoweb doctor edge` reports `Optional accessibility adapter unavailable: spawn UNKNOWN` alongside `Connected to local DevTools`, core browser automation works normally — do **not** use the two optional PowerShell-backed features (`window_control` / `windowControl` and `autoweb secret`).
+   - Doctor uses PowerShell only for an explicit `--accessibility` probe. If a previous version reports `Optional accessibility adapter unavailable: spawn UNKNOWN` alongside `Connected to local DevTools`, core browser automation works normally — do **not** use the two optional PowerShell-backed features (`window_control` / `windowControl` and `autoweb secret`).
    - Managed endpoint security (e.g., Browser Security Plus) blocks `--disable-extensions` and flags that bypass managed extensions. Never pass or suggest extension-disabling command-line flags; AutoWeb safely ignores `extension://` and internal tabs automatically.
 7. **Always default to safe workflows:** Restrict `origins`, use `strict=True` with named `approvals`, test with `dry_run=True` first, verify clicks with `expect=...`, and supply long IDs / exact decimals as strings.
 
@@ -59,7 +59,7 @@ Follow these strict rules in every response:
 
 ## 2. Do NOT Confuse AutoWeb with Playwright / Selenium
 
-| Wrong (Playwright / Selenium / 3rd-party) | Correct (AutoWeb 3.0.5 Python) |
+| Wrong (Playwright / Selenium / 3rd-party) | Correct (AutoWeb 3.0.6 Python) |
 | --- | --- |
 | `pip install playwright openpyxl pandas` | Nothing to install — stdlib + built-in `autoweb` helpers only |
 | `page.click("#save")` | `page.locator("#save").click()` or `page.find("Save").click()` |
@@ -82,6 +82,8 @@ Run with `python -m autoweb <command>` (or `node autoweb/cli.mjs <command>`) fro
 | Command | Purpose |
 | --- | --- |
 | `python -m autoweb doctor edge` | Verify Node, Edge, and live DevTools connection (`chrome` for Chrome) |
+| `python -m autoweb doctor edge --visible` | Check a fresh tab in a visible window for three seconds |
+| `python tools\validate.py edge --serial` | Run Node test files sequentially, followed by Python tests |
 | `python -m autoweb pick edge <URL>` | Open page, hover & click any element to print suggested CSS selectors (`Esc` cancels) |
 | `python -m autoweb record edge <URL> [prefix]` | Record a v2 workflow into `<prefix>.json`, `<prefix>.py`, `<prefix>.mjs` (default prefix: `recording`). Terminal commands: `start`, `pause`, `resume`, `tabs`, `tab N`, `save`, `cancel` |
 | `python -m autoweb studio edge` | Launch visual Studio on the built-in local inventory sample |
@@ -118,7 +120,7 @@ Workflows and generated scripts read inputs from `AW_<variable>`, approvals from
 
 ---
 
-## 4. Python API Reference (3.0.5)
+## 4. Python API Reference (3.0.6)
 
 ### Imports
 
@@ -142,7 +144,8 @@ with Browser(
     profile="work",                      # persistent profile name, or None for temp profile
     headless=False,                      # keep False for manual login / SSO / MFA
     executable=None,                     # optional explicit browser exe path
-    timeout=10000,                       # ms (1..3600000)
+    timeout=10000,                       # per-action timeout in ms
+    launch_timeout=30000,                # startup deadline in ms
     origins=["https://portal.example"],  # allowed navigation/action origins (required if strict=True)
     strict=True,                         # require named approval for writes/downloads/screenshots/accepted dialogs
     approvals={"https://portal.example": ["edit", "submit"]},
@@ -367,6 +370,8 @@ rows = read_data("input.xlsx", sheet="Open")
 def process_row(page, item, index):
     page.goto(ORIGIN + "/entry")
     page.wait.until_ready()
+    if any(item.get(k) is None or not str(item[k]).strip() for k in ("ID", "Amount")):
+        raise ValueError("Missing reference or amount")
     page.label("Reference ID").fill(str(item["ID"]), approval="edit")
     page.label("Amount").fill(str(item["Amount"]), approval="edit")
     page.find("Submit").click(approval="submit", expect=f"Saved {item['ID']}", timeout=15000)
@@ -445,17 +450,23 @@ with Browser(
 | `Origin outside allowed list` | Portal redirected to another domain (e.g., SSO login host). Add every approved redirect origin to `origins=[...]`. |
 | `ReviewRequired` in batch | A prior write failed or was interrupted. Check the portal, then reconcile via `recovery()` or Studio **Batch recovery**. |
 | `Modified file` or `User file collision` on update | Managed files were edited or user files were placed at a release path. Keep custom scripts/docs outside the managed `AutoWeb` folder. |
-| Studio shows `Offline` / `Session unavailable` | Keep the separate target Edge/Chrome window open while using Studio (closing it stops the Studio server). Open the full `http://127.0.0.1:<port>/#<token>` URL in your regular browser tab (not inside the target window). AutoWeb 3.0.5 preserves the token in per-tab `sessionStorage` across reloads and extends idle timeout to 60 minutes with user-activity heartbeats. |
-| OneDrive lock / `EBUSY` / `EPERM` on checkpoints or updates | Pause OneDrive sync or move working projects/checkpoints to a local non-OneDrive directory. |
+| Studio shows `Offline` / `Session unavailable` | Keep the separate target Edge/Chrome window open while using Studio (closing it stops the Studio server). Open the full `http://127.0.0.1:<port>/#<token>` URL in your regular browser tab (not inside the target window). AutoWeb 3.0.6 preserves the token in per-tab `sessionStorage` across reloads and extends idle timeout to 60 minutes with user-activity heartbeats. |
+| OneDrive lock / `EBUSY` / `EPERM` on checkpoints or updates | Close programs holding the file. Use an approved local working folder and keep existing checkpoints together. |
 
 ### Verifying & Upgrading the Installation
 
-Run from the **outer** folder containing `setup.py` and the `AutoWeb` subfolder (after closing running AutoWeb sessions):
+Close AutoWeb sessions. Put the new trusted installer in the **outer** folder, beside the installed `AutoWeb` subfolder. Run the following commands there. With the source installer, use the 64-character digest from the release commit before entering the shared password.
 
 ```cmd
-python setup.py verify
 python setup.py update
-python setup.py rollback
+python setup.py verify
+cd AutoWeb
+python -m autoweb doctor edge --visible
+python -m autoweb studio edge
 ```
+
+Keep the target window open. Paste the full private URL from the terminal into a separate regular browser tab. Refresh once, then choose **Run**. Expect seven completed steps and the Desk lamp inventory details in the target. **Stop** ends the CLI session. Repeat with `chrome` to compare the two installed browsers.
+
+Use `python setup.py rollback` in the outer folder only when deliberately restoring the previous release. Verify the restored files against that earlier release's checksum.
 
 Further built-in docs in `docs/`: `api.md` (core API & safety), `v2.md` (recording, smart locators, batches, extraction), `v25.md` (verification, waits, recovery, streaming), `v3.md` (Studio builder, v2 workflows, projects, network metrics), and `distribution.md` (three-note installer & rollback).

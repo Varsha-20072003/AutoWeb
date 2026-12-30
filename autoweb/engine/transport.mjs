@@ -16,14 +16,19 @@ export class Transport extends EventEmitter {
   #next = 0;
   #pending = new Map();
 
-  static async connect(endpoint, timeout) {
+  static async connect(endpoint, timeout, signal) {
     const connection = new Transport();
     const socket = connection.socket = new WebSocket(endpoint);
+    // Waiting for 'open' on a WebSocket EventTarget ignores early refusals.
+    const failed = new AbortController();
+    const stop = AbortSignal.any([failed.signal, AbortSignal.timeout(timeout), signal].filter(Boolean));
+    connection.once('disconnect', () => failed.abort());
     socket.addEventListener('message', event => connection.#receive(JSON.parse(event.data)));
     socket.addEventListener('close', () => connection.shutdown());
     socket.addEventListener('error', () => connection.shutdown());
     try {
-      await once(socket, 'open', { signal: AbortSignal.timeout(timeout) });
+      await once(socket, 'open', { signal: stop });
+      check(!stop.aborted && !connection.closed, 'Connection', 'Browser connection closed');
       return connection;
     } catch {
       connection.shutdown();

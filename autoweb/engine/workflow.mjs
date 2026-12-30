@@ -74,7 +74,8 @@ export class Machine {
     this.page=page;
     if (this.network) page.inspectNetwork?.();
     guard();
-    await page.goto(url);
+    // Start the navigation clock after the browser finishes creating the tab.
+    await operation({timeout:this.browser.timeout},()=>page.goto(url));
   }
 
   async target(step) {
@@ -173,7 +174,10 @@ export class Machine {
     const start=performance.now();
     const entry={step:i+1,action:step.action,status:'ok'};
     try {
-      this.index=await operation({signal:this.signal,timeout:step.timeout ?? this.browser.timeout,independent:true},
+      // Explicit step limits and the enclosing workflow deadline still include setup.
+      const opensTab=step.action==='goto' || step.action==='tab';
+      const timeout=step.timeout ?? (opensTab ? undefined : this.browser.timeout);
+      this.index=await operation({signal:this.signal,timeout,independent:true},
         ()=>this.perform(step,i));
     } catch (error) {
       entry.status='failed';
