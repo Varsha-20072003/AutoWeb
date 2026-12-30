@@ -43,7 +43,12 @@ if (mode==='ant5') {
   $('#original').insertAdjacentHTML('beforeend','<div role="tablist"><button aria-label="New tab">+</button></div>');
   document.body.insertAdjacentHTML('afterbegin','<button aria-label="New tab">+ Settings</button>');
 }
-if (mode==='ambiguous') add.after(add.cloneNode(true));
+if (mode==='ambiguous' || mode==='resizing') {
+  const overflow=add.cloneNode(true);
+  overflow.onclick=()=>{job.unexpected=true;};
+  add.after(overflow);
+  if (mode==='resizing') setTimeout(()=>{overflow.style.visibility='hidden';},350);
+}
 if (mode==='unlinked') $('#editors [role=tab]').removeAttribute('aria-controls');
 if (mode==='old-tab') {
   $('#editors').insertAdjacentHTML('beforeend','<div role="tab" aria-selected="false" aria-controls="fresh">Existing blank tab</div>');

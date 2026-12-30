@@ -28,7 +28,7 @@ python AutoWeb\tools\sql_lab.py --sql "SELECT 1 AS demo" --limit 10
 
 ### If New tab failed in 3.1.0
 
-The 3.1.0 error about identifying a New tab button and query tab list occurred before placing SQL or clicking Run. Upgrade with the existing 3.1 installer. Version 3.1.1 ignores close buttons identified as tabs and distinguishes the query tab strip from Results. If it cannot locate a unique control, interactive mode offers manual setup in the same browser. Use the circled **+** inside SQL Lab only when a new query editor has not opened. The browser tab button and the site menu near Settings serve other purposes.
+The 3.1.0 error about identifying a New tab button and query tab list occurred before placing SQL or clicking Run. Upgrade with the existing 3.1 installer. Version 3.1.2 ignores close buttons identified as tabs, distinguishes the query tab strip from Results and waits for duplicate controls to disappear while crowded tabs load. If it cannot locate a unique control, interactive mode offers manual setup in the same browser. Use the circled **+** inside SQL Lab only when a new query editor has not opened. The browser tab button and the site menu near Settings serve other purposes.
 
 If you switch to an existing tab, AutoWeb will ask you to try again. Use a new tab or enter `q` to quit. A newly detected tab with unexpected content is left alone. Preparation and error prompts let you review the window before closing. Automatic mode still stops without prompting if it cannot verify a new editor.
 

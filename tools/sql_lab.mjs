@@ -248,8 +248,9 @@ export async function runPage(page,job,ask,say=console.error) {
   let attempted=false;
   try {
     await waitFor(()=>action('start'),10000,'No single visible SQL Lab editor panel. Finish loading the editor.');
-    const clicked=!job.manual && await action('new');
-    if (!clicked && job.yes) throw new Stop(reasons.new);
+    // During layout the inline and overflow add buttons can both be visible.
+    // 'new' returns false only before dispatch. A click is never retried.
+    const clicked=!job.manual && await waitFor(()=>action('new'),2500,reasons.new,!job.yes);
     const fresh=()=>action('fresh');
     const missing='Could not verify a new SQL Lab editor. Existing tabs were left unchanged.';
     let ready=false;

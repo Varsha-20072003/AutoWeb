@@ -106,8 +106,12 @@ test('SQL Lab distinguishes Ant 5 query headers from close buttons and Settings 
 
 test('SQL Lab can prepare through missing old references and manual plus fallback',async t=>{
   const {page,run,status,requests}=await fixture(t);
-  await run('unlinked',{prepare:true});
-  assert.equal((await status()).job.adds,1);
+  for (const mode of ['unlinked','resizing']) {
+    await run(mode,{prepare:true});
+    const {job}=await status();
+    assert.equal(job.adds,1);
+    assert.equal(job.unexpected,undefined);
+  }
   for (const mode of ['ambiguous','success']) {
     let prompts=0;
     await run(mode,{manual:mode==='success',yes:false,prepare:true},async text=>{
