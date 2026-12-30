@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import warnings
+import zlib
 
 import setup
 from tools import publish
@@ -90,8 +91,13 @@ class ReleaseTests(unittest.TestCase):
 
     def test_tamper(self):
         note = setup.NOTES[0]
+        self.parts, self.pin = publish.build(self.paths, compressed=False)
         self.parts[note] = self.parts[note].replace(":", ":AAAA", 1)
         with self.assertRaisesRegex(ValueError, "checksum"):
+            self.download()
+        self.parts, self.pin = publish.build(self.paths)
+        self.parts[note] = self.parts[note].replace(":", ":AAAA", 1)
+        with self.assertRaisesRegex(ValueError, "compressed release"):
             self.download()
         self.assertFalse(self.root.exists())
 
@@ -103,7 +109,8 @@ class ReleaseTests(unittest.TestCase):
                 self.download()
 
     def test_file_checksum(self):
-        body = "".join(setup.part_text(n, self.pin, t) for n, t in self.parts.items())
+        parts, pin = publish.build(self.paths, compressed=False)
+        body = "".join(setup.part_text(n, pin, t) for n, t in parts.items())
         raw = base64.b64decode(body)
         with self.assertRaisesRegex(ValueError, "integrity"):
             setup.unpack(raw.replace(b"export", b"tamper", 1))
@@ -115,9 +122,9 @@ class ReleaseTests(unittest.TestCase):
     def test_publish_retries_idempotently(self):
         content = dict.fromkeys(setup.NOTES, "")
         def api(note, endpoint, password, data=None):
-            if endpoint == "data":
-                return {"tabs": {"t1": {"data": {"text": content[note]}}}}
-            self.assertEqual(endpoint, "append")
+            if endpoint == "tabs/t1/data":
+                return {"id": "t1", "data": {"text": content[note]}}
+            self.assertEqual(endpoint, "tabs/t1/append")
             content[note] += data["text"]
             return {"ok": True}
 
@@ -134,16 +141,50 @@ class ReleaseTests(unittest.TestCase):
             api.assert_not_called()
 
     def test_note_text_default_tab(self):
-        with patch.object(setup, "api", return_value={"tabs": {"only": {"data": {"text": "single"}}}}):
-            self.assertEqual(setup.note_text("autoweb1", "pw"), "single")
-        with patch.object(setup, "api", return_value={"tabs": {
-            "t1": {"data": {"text": "main"}},
-            "extra": {"data": {"text": "notes"}},
-        }}):
+        with patch.object(setup, "api", return_value={"id": "t1", "data": {"text": "main"}}) as api:
             self.assertEqual(setup.note_text("autoweb1", "pw"), "main")
-        with patch.object(setup, "api", return_value={"tabs": {
-            "a": {"data": {"text": "one"}},
-            "b": {"data": {"text": "two"}},
-        }}):
+            api.assert_called_once_with("autoweb1", "tabs/t1/data", "pw")
+        with patch.object(setup, "api", return_value={"id": "other", "data": {"text": "private"}}):
             with self.assertRaisesRegex(ValueError, "default tab t1"):
                 setup.note_text("autoweb1", "pw")
+
+    def test_old_and_compressed_releases_share_digest_but_never_mix(self):
+        expected = self.download()
+        packed = self.parts
+        self.parts, pin = publish.build(self.paths, compressed=False)
+        self.assertEqual(pin, self.pin)
+        self.assertEqual(self.download(), expected)
+        self.parts["autoweb1"] = packed["autoweb1"]
+        with self.assertRaisesRegex(ValueError, "Mixed release"):
+            self.download()
+
+    def test_bounded_compression_and_trailing_input(self):
+        raw = zlib.compress(b"A" * (setup.LIMIT + 1))
+        for blob in (raw, raw[:-1], zlib.compress(b"small") + b"extra", b"invalid"):
+            text = base64.b64encode(blob).decode()
+            width = (len(text) + 2) // 3
+            self.parts = {n: f"AW2-{n}-{self.pin}:{text[i*width:(i+1)*width]}:END-AW2"
+                          for i, n in enumerate(setup.NOTES)}
+            with self.assertRaisesRegex(ValueError, "compressed release"):
+                self.download()
+
+    def test_sql_check_only_runs_when_requested_and_verified(self):
+        script = "tools/sql_lab_check.py"
+        self.parts, self.pin = publish.build(self.paths + [script])
+        args = ["setup.py", "install", "--dest", str(self.root), "--sha256", self.pin]
+        with patch.object(setup, "doctor"), patch.object(setup.getpass, "getpass", return_value="test"), \
+             patch.object(setup, "note_text", lambda name, _: self.parts[name]), \
+             patch.object(setup.subprocess, "run") as run:
+            with patch("sys.argv", args):
+                setup.main()
+            run.assert_not_called()
+            run.return_value.returncode = 0
+            args[1] = "update"
+            with patch("sys.argv", [*args, "--sql-check", "edge"]):
+                setup.main()
+            run.assert_called_once_with([setup.sys.executable, "-I", str(self.root / script), "edge"])
+            run.reset_mock()
+            with patch("sys.argv", [*args, "--sql-check", "edge"]), patch.object(setup, "install"), \
+                 patch.object(setup, "verify", side_effect=ValueError("Modified file")), self.assertRaises(ValueError):
+                setup.main()
+            run.assert_not_called()

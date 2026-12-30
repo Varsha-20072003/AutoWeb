@@ -13,6 +13,7 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
+import zlib
 
 try:
     # Validate Windows names even when building the release on another OS.
@@ -50,7 +51,7 @@ def api(note, endpoint, password, data=None):
     url = f"https://aiaska.me/api/note/{note}/{endpoint}"
     req = urllib.request.Request(url, headers={
         "X-Note-Password": password, "Accept": "application/json",
-        "User-Agent": "AutoWeb/3.0.7 (Python urllib)", "Content-Type": "application/json"
+        "User-Agent": "AutoWeb/3.0.8 (Python urllib)", "Content-Type": "application/json"
     }, data=canonical(data) if data is not None else None)
     with urllib.request.build_opener(NoRedirect).open(req, timeout=30) as response:
         raw = response.read(LIMIT + 1)
@@ -59,18 +60,22 @@ def api(note, endpoint, password, data=None):
 
 
 def note_text(note, password):
-    tabs = api(note, "data", password)["tabs"]
-    if len(tabs) == 1:
-        return next(iter(tabs.values()))["data"]["text"]
-    require("t1" in tabs, f"Expected default tab t1 in {note}")
-    return tabs["t1"]["data"]["text"]
+    # Fetch the release tab alone. Additional user tabs may be private or large.
+    tab = api(note, "tabs/t1/data", password)
+    require(tab.get("id") == "t1", f"Expected default tab t1 in {note}")
+    return tab["data"]["text"]
+
+
+def release_part(note, pin, contents):
+    pattern = r"(AW[12])-" + note + "-" + pin + r":([A-Za-z0-9+/=\s]+?):END-\1"
+    matches = re.findall(pattern, contents)
+    require(len(matches) == 1, f"Missing or duplicated release part in {note}")
+    version, text = matches[0]
+    return version, "".join(text.split())
 
 
 def part_text(note, pin, contents):
-    pattern = r"AW1-" + note + "-" + pin + r":([A-Za-z0-9+/=\s]+?):END-AW1"
-    matches = re.findall(pattern, contents)
-    require(len(matches) == 1, f"Missing or duplicated release part in {note}")
-    return "".join(matches[0].split())
+    return release_part(note, pin, contents)[1]
 
 
 def release_digest(value):
@@ -83,8 +88,19 @@ def release_digest(value):
 
 def download(pin, password):
     pin = release_digest(pin)
-    body = "".join(part_text(note, pin, note_text(note, password)) for note in NOTES)
+    parts = [release_part(note, pin, note_text(note, password)) for note in NOTES]
+    require(len({version for version, _ in parts}) == 1, "Mixed release formats")
+    body = "".join(text for _, text in parts)
     raw = base64.b64decode(body, validate=True)
+    if parts[0][0] == "AW2":
+        # Bound expansion before trusting any downloaded content.
+        stream = zlib.decompressobj()
+        try:
+            raw = stream.decompress(raw, LIMIT + 1)
+        except zlib.error as error:
+            raise ValueError("Invalid compressed release") from error
+        require(stream.eof and not stream.unused_data and len(raw) <= LIMIT,
+                "Truncated, oversized or trailing compressed release data")
     require(len(raw) <= LIMIT and digest(raw) == pin, "Release checksum mismatch")
     return unpack(raw)
 
@@ -221,7 +237,11 @@ def main():
     parser.add_argument("command", choices=["install", "update", "verify", "doctor", "rollback"])
     parser.add_argument("--dest", type=Path, default=Path("AutoWeb"))
     parser.add_argument("--sha256", help="Trusted digest obtained independently of the notes")
+    parser.add_argument("--sql-check", choices=["edge", "chrome", "chromium"],
+                        help="After a verified install/update, start the interactive SQL Lab control check")
     args = parser.parse_args()
+    if args.sql_check and args.command not in ("install", "update"):
+        parser.error("--sql-check requires install or update")
     root = args.dest.absolute()
     if args.command == "doctor":
         return doctor()
@@ -241,10 +261,19 @@ def main():
     if not pin:
         pin = release_digest(input("Trusted release SHA-256 (64 hex characters, password comes next): "))
     files, receipt = download(pin, getpass.getpass("Notepad password (hidden): "))
+    diagnostic = "tools/sql_lab_check.py"
+    if args.sql_check:
+        require(diagnostic in files, "This release has no SQL Lab check")
     print("Verified", len(files), "files for AutoWeb", receipt["version"])
     install(root, files, receipt, update=update)
     print("Updated" if update else "Installed", "AutoWeb", receipt["version"], "in", root)
     print("Success. Run python setup.py verify to check the installed files.")
+    if args.sql_check:
+        verify(root, pin)
+        print("Starting the verified SQL Lab check in a temporary browser profile.", flush=True)
+        status = subprocess.run([sys.executable, "-I", str(root / diagnostic), args.sql_check]).returncode
+        if status:
+            sys.exit("AutoWeb is installed. The SQL Lab check did not finish. You can rerun it separately.")
 
 
 if __name__ == "__main__":

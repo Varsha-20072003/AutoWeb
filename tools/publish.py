@@ -5,6 +5,7 @@ import getpass
 from pathlib import Path
 import subprocess
 import sys
+import zlib
 from urllib.error import HTTPError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,7 +13,7 @@ sys.path.insert(0, str(ROOT))
 import setup  # noqa: E402
 
 
-def build(paths, commit=None):
+def build(paths, commit=None, *, compressed=True):
     setup.validate_paths(paths)
     files = {}
     for name in sorted(paths):
@@ -26,9 +27,10 @@ def build(paths, commit=None):
     setup.require(len(raw) <= setup.LIMIT, "Release too large")
     setup.unpack(raw)
     pin = setup.digest(raw)
-    text = base64.b64encode(raw).decode()
+    marker = "AW2" if compressed else "AW1"
+    text = base64.b64encode(zlib.compress(raw, 9) if compressed else raw).decode()
     n = (len(text) + 2) // 3
-    parts = {note: f"AW1-{note}-{pin}:{text[i*n:(i+1)*n]}:END-AW1"
+    parts = {note: f"{marker}-{note}-{pin}:{text[i*n:(i+1)*n]}:END-{marker}"
              for i, note in enumerate(setup.NOTES)}
     return parts, pin
 
@@ -43,15 +45,16 @@ def publish(parts, pin, password):
                 raise
             existing = ""
         if part in existing:
+            setup.release_part(note, pin, existing)
             continue
-        setup.require(not existing.strip() or existing.startswith(("AutoWeb 0.1.0 | part 1 of 3", f"AW1-{note}-")),
+        setup.require(not existing.strip() or existing.startswith(("AutoWeb 0.1.0 | part 1 of 3", f"AW1-{note}-", f"AW2-{note}-")),
                       f"Unexpected content in {note}, refusing to modify")
         setup.require(pin not in existing, f"Partial release already present in {note}")
         setup.require(len(existing.encode()) + len(part) < setup.LIMIT // 2,
                       f"Review {note} size before adding another release")
         pending[note] = part
     for note, part in pending.items():
-        result = setup.api(note, "append", password, {"text": part})
+        result = setup.api(note, "tabs/t1/append", password, {"text": part})
         setup.require(result["ok"], "Note append failed")
         setup.part_text(note, pin, setup.note_text(note, password))
         print("Read back", note)

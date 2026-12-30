@@ -7,9 +7,10 @@ Use an independently trusted copy of dist/setup.py. Each generated installer pin
 Run these commands from the folder containing the standalone installer. The default destination is a new AutoWeb subfolder. Use --dest PATH to change it.
 
 - python setup.py doctor checks the runtimes and browser locations.
-- python setup.py install downloads and verifies all three parts before staging files. It never runs downloaded code.
+- python setup.py install downloads and verifies all three parts before staging files. The default command stops after installation.
 - python setup.py verify checks installed release files against the receipt and installer digest. It ignores extra user files.
 - python setup.py update installs the version pinned in a newly trusted installer. Use --sha256 DIGEST to explicitly select another independently verified release.
+- Add `--sql-check edge` to install or update to explicitly start the [SQL Lab check](sql-lab-check.md) after verification. This is optional. Standard install and update operations only stage files.
 - python setup.py rollback restores the previous verified file set and preserves current user scripts. Verify with the corresponding older installer or its digest.
 
 Keep workflows outside managed source files. Changes to managed files, linked paths and collisions block updates. Close running tools before updates. Prior installations are retained as sibling .previous directories and may contain private files. Protect them accordingly. The unpinned source setup.py checks the local receipt for verify when no trusted digest is supplied. A receipt alone cannot prove provenance.
@@ -35,7 +36,7 @@ Review the Git file list, stages and working contents before publishing. Offline
 
 1. Run both test suites and inspect git status.
 2. Run python tools/publish.py to create the pinned installer and three offline text parts under dist.
-3. Commit the reviewed files and confirm the tree is clean. Run python tools/publish.py --publish only for an authorized release. Enter the shared note password when prompted. Keep a single default tab per note.
+3. Commit the reviewed files and confirm the tree is clean. Run python tools/publish.py --publish only for an authorized release. Enter the shared note password when prompted. Keep the release in the default tab t1 of each note. Other tabs can hold separate content.
 4. Confirm all three reads and the full release hash. Distribute the installer through a separate trusted channel.
 
-The publisher stores one deterministic JSON file map with per-file hashes. Base64 preserves exact bytes through rich-text conversion. It is an encoding, not encryption. Each of autoweb1, autoweb2 and autoweb3 stores a third, marked with the release digest. The publisher uses the documented append endpoint, skips existing matching parts and never deletes earlier releases. Only a complete matching set can install. The installer reads the default tab (`t1` when multiple tabs exist) from each note's data endpoint. It has a 4 MiB response limit per note. Archive old releases before the notes approach that size.
+The release digest covers the deterministic JSON file map and per-file hashes. Starting with 3.0.8 the publisher compresses this map with zlib before Base64 encoding (AW2). Replace older outer installers first. The current installer also reads older uncompressed AW1 releases. Mixing formats, trailing compressed data and expansion beyond 4 MiB are rejected. Each note holds a third of the encoded bytes. Publishing appends to tab `t1` specifically and retains prior versions. Installation reads only that tab, with a 4 MiB response limit. Review remaining space before publishing.
