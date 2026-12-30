@@ -8,8 +8,8 @@ export async function windowControl({ action = 'probe', title, name, approved = 
     'Options', 'Choose probe, find or invoke and supply exact window and control names');
   check(action !== 'invoke' || approved === true, 'Approval', 'Invocation requires explicit approval');
   return new Promise((resolve, reject) => {
-    const script = fileURLToPath(new URL('./window.ps1', import.meta.url));
-    const child = execFile('powershell.exe', ['-NoProfile','-NonInteractive','-File',script],
+    const script = fileURLToPath(new URL('../jobs/desktop.py', import.meta.url));
+    const child = execFile(process.env.AUTOWEB_PYTHON || 'python', ['-I',script],
       { timeout:10000, windowsHide:true }, (error, output) => {
         if (error) return reject(new AutoWebError('Accessibility', 'Check Windows policy and unique visible control names'));
         try { resolve(JSON.parse(output)); } catch { reject(new AutoWebError('Accessibility', 'Unexpected Windows response')); }

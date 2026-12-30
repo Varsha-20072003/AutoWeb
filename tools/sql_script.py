@@ -183,8 +183,8 @@ class Journal:
 
 
 def run_script(path, limit=10, output=None, *, url=None, browser="edge", allow_create=False,
-               timeout=900, plan=False, completed=(), retry=None):
-    """Run ordered stages in the dedicated browser profile. Export only the final SELECT."""
+               timeout=900, plan=False, completed=(), retry=None, each=False, context=None):
+    """Run ordered stages in the dedicated browser profile. Export the final SELECT or all SELECTs with each=True."""
     path = Path(path).resolve()
     steps = parse_script(path.read_text(encoding="utf-8-sig"))
     creates = any(s["kind"] == "create" for s in steps)
@@ -202,7 +202,7 @@ def run_script(path, limit=10, output=None, *, url=None, browser="edge", allow_c
         raise ValueError("Choose an installed browser and an exact SQL Lab LIMIT preset.")
     if type(timeout) is not int or not 1 <= timeout <= 3600:
         raise ValueError("Use a per-stage timeout of 1 to 3600 seconds.")
-    no_export = steps[-1]["kind"] == "create"
+    no_export = not any(s["kind"] == "select" for s in (steps if each else steps[-1:]))
     if output and no_export:
         raise ValueError("End the file with a SELECT to export a CSV.")
     record = path.parent / ".autoweb" / (path.name + ".stages.json")
@@ -222,7 +222,7 @@ def run_script(path, limit=10, output=None, *, url=None, browser="edge", allow_c
             print("All stages are complete.")
             return
         job = dict(steps=todo, limit=limit, url=url, browser=browser, reuse=True, yes=True,
-                   prepare=False, timeout=timeout*1000, noExport=no_export)
+                   prepare=False, timeout=timeout*1000, noExport=no_export, each=each, context=context or {})
         return _run_export(job, output, journal.checkpoint if creates else None)
 
 
@@ -230,6 +230,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("file", nargs="?", type=Path)
     cli.add_argument("--limit", type=int, choices=LIMITS, default=10)
+    cli.add_argument("--each", action="store_true", help="Export each SELECT to a numbered CSV")
     cli.add_argument("--out", dest="output")
     cli.add_argument("--browser", choices=("edge", "chrome", "chromium"), default="edge")
     cli.add_argument("--timeout", type=int, default=900)

@@ -1,0 +1,301 @@
+"""One coordinator and one disposable worker at a time per workspace."""
+import argparse
+from contextlib import contextmanager
+import json
+import os
+import secrets
+import shutil
+import signal
+from pathlib import Path
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+
+from .model import ROOT, describe, plan, require
+from .store import Store
+from . import desktop
+
+
+def capabilities():
+    try:
+        from .tray import startup
+        login = startup()
+    except OSError:
+        login = None
+    node = shutil.which("node")
+    browsers = {}
+    try:
+        result = subprocess.run([node,"--input-type=module","-e",
+            "import {detect} from './autoweb/core.mjs';console.log(JSON.stringify(detect()))"],
+            cwd=ROOT,timeout=10,capture_output=True,text=True,check=True) if node else None
+        browsers = json.loads(result.stdout) if result else {}
+        version = subprocess.check_output([node,"-p","process.versions.node"],timeout=5,text=True).strip() if node else ""
+    except (OSError,subprocess.SubprocessError,ValueError):
+        version = ""
+    return dict(python=sys.version.split()[0],node=version,browsers=list(browsers),windows=os.name=="nt",startup=login)
+
+
+@contextmanager
+def instance(root):
+    with (root/"runner.lock").open("a+b") as file:
+        file.seek(0)
+        try:
+            if os.name=="nt":
+                import msvcrt
+                msvcrt.locking(file.fileno(),msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(file,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError:
+            yield False
+        else:
+            yield True
+
+
+class Worker:
+    def __init__(self,store,rid):
+        self.rid = rid
+        self.deadline = time.monotonic()+json.loads(store.get(rid)["spec"]).get("timeout",3600)
+        self.group = None
+        self.keep_apps = any(s.get("action")=="launch" for s in json.loads(store.get(rid)["spec"])["steps"])
+        self.proc = subprocess.Popen([sys.executable,"-m","autoweb.jobs.actions",rid],cwd=ROOT,
+            env={**os.environ,"AUTOWEB_HOME":str(store.root)},stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=os.name!="nt",
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0)
+        try:
+            if os.name=="nt":
+                # Keep all worker children in a kill-on-close Windows job. The child
+                # waits for GO before it can launch any script or browser.
+                import ctypes as c
+                kernel = desktop.kernel
+                kernel.CreateJobObjectW.restype = c.c_void_p
+                self.group = c.c_void_p(kernel.CreateJobObjectW(None,None))
+                limits = c.create_string_buffer(144 if c.sizeof(c.c_void_p)==8 else 112)
+                c.c_uint32.from_buffer(limits,16).value = 0x2000
+                require(self.group and kernel.SetInformationJobObject(self.group,9,limits,c.sizeof(limits))
+                        and kernel.AssignProcessToJobObject(self.group,c.c_void_p(int(self.proc._handle))),
+                        "Windows could not supervise this worker. Check policy.")
+            self.proc.stdin.write(b"GO\n")
+            self.proc.stdin.close()
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self, success=False):
+        if self.group:
+            if success and self.keep_apps:
+                import ctypes as c
+                limits = c.create_string_buffer(144 if c.sizeof(c.c_void_p)==8 else 112)
+                desktop.kernel.SetInformationJobObject(self.group,9,limits,c.sizeof(limits))
+            desktop.kernel.CloseHandle(self.group)
+            self.group = None
+        if os.name!="nt":
+            try:
+                os.killpg(self.proc.pid,signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        if self.proc.poll() is None:
+            self.proc.kill()
+        self.proc.wait(timeout=5)
+
+
+class Runner:
+    def __init__(self,store):
+        self.store = store
+        self.closing = threading.Event()
+        self.wake = threading.Event()
+        self.lock = threading.RLock()
+        self.worker = None
+        self.hotkey = self.capture_key = self.has_tray = False
+        self.url = ""
+        self.info = capabilities()
+        self.tray_ready = threading.Event()
+        self.recording = None
+        self.captures = []
+        self.alert = ""
+        self.interactive = True
+
+    def command(self,cmd):
+        if cmd=="open":
+            threading.Thread(target=webbrowser.open,args=(self.url,),daemon=True).start()
+            return
+        if cmd=="capture":
+            if self.recording:
+                try:
+                    self.captures.append(desktop.capture(*self.recording))
+                    self.alert = f"Recorded {len(self.captures)} desktop actions."
+                except Exception:
+                    self.alert = "Nothing recorded. Check focus and the control."
+            return
+        with self.lock:
+            if cmd in ("pause","stop"):
+                self.store.setting("paused",True)
+            if cmd=="resume":
+                self.store.setting("paused",False)
+            if cmd in ("stop","exit"):
+                self.recording = None
+                if self.worker:
+                    self.end_worker("Stopped. Check effects before resolving.")
+            if cmd=="exit":
+                self.closing.set()
+            self.wake.set()
+
+    def end_worker(self,error=""):
+        worker = self.worker
+        self.worker = None
+        worker.close(success=not error and self.store.get(worker.rid)["status"]=="done")
+        self.store.finish(worker.rid,"uncertain",error or "The worker exited unexpectedly. Check effects.")
+
+    def step(self):
+        with self.lock:
+            if self.worker:
+                if self.worker.proc.poll() is not None:
+                    self.end_worker()
+                elif time.monotonic()>=self.worker.deadline:
+                    self.end_worker("Timed out. Check the application before repeating.")
+                elif os.name=="nt" and not desktop.unlocked() and self.ui_task:
+                    self.end_worker("Desktop locked. Check effects before repeating.")
+            if self.worker or self.closing.is_set() or self.store.setting("paused") or self.recording:
+                return
+            self.interactive = os.name!="nt" or desktop.unlocked()
+            rid = self.store.claim(interactive=self.interactive)
+            if rid:
+                job = json.loads(self.store.get(rid)["spec"])
+                self.ui_task = any(s["op"] in ("desktop","sql","web","monitor","download","deliver") for s in job["steps"])
+                if os.name=="nt" and not self.hotkey and any(s["op"]=="desktop" for s in job["steps"]):
+                    self.store.finish(rid,"failed","Emergency hotkey unavailable. Close conflicting apps and restart.")
+                    return
+                try:
+                    self.worker = Worker(self.store,rid)
+                except Exception:
+                    self.store.finish(rid,"uncertain","Worker unavailable. Check permissions and run history.")
+
+    def loop(self):
+        self.store.recover()
+        scanner = None
+        tick = 0
+        def scan():
+            try:
+                self.store.tick()
+            except Exception:
+                self.alert = "Could not scan all jobs. Check the inbox and workspace permissions."
+        try:
+            while not self.closing.is_set():
+                try:
+                    refresh = self.wake.is_set()
+                    self.wake.clear()
+                    if (time.monotonic()>=tick or refresh) and not (scanner and scanner.is_alive()):
+                        scanner = threading.Thread(target=scan,daemon=True)
+                        scanner.start()
+                        tick = time.monotonic()+4
+                    self.step()
+                except Exception as error:
+                    self.alert = f"{type(error).__name__} while checking jobs. Inspect permissions and storage."
+                self.wake.wait(.25 if self.worker else 1)
+        finally:
+            self.command("exit")
+            if scanner:
+                scanner.join(5)
+
+
+def start(store, background=False):
+    from .server import studio
+    marker = store.root/"session.json"
+    with instance(store.root) as active:
+        if not active:
+            for _ in range(50):
+                try:
+                    session = json.loads(marker.read_text())
+                    port,token = session["port"],session["token"]
+                    require(type(port) is int and token.isalnum(),"Invalid local session.")
+                    if not background:
+                        webbrowser.open(f"http://127.0.0.1:{port}/#{token}")
+                    return
+                except (OSError,ValueError):
+                    time.sleep(.1)
+            raise RuntimeError("AutoWeb is already running. Open Studio from the tray.")
+        marker.unlink(missing_ok=True)
+        runner = Runner(store)
+        token = secrets.token_hex(24)
+        server = studio(runner,token)
+        port = server.server_address[1]
+        runner.url = f"http://127.0.0.1:{port}/#{token}"
+        with os.fdopen(os.open(marker,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as stream:
+            json.dump(dict(port=port,token=token),stream)
+        thread = threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        if os.name=="nt":
+            from .tray import tray
+            def session_tray():
+                try:
+                    tray(runner)
+                except Exception:
+                    runner.alert = "System tray unavailable. Use Studio to manage the queue and exit."
+                finally:
+                    runner.tray_ready.set()
+            threading.Thread(target=session_tray,daemon=True).start()
+            runner.tray_ready.wait(2)
+        try:
+            if not background:
+                print("AutoWeb Studio (private link)",runner.url,flush=True)
+                runner.command("open")
+            runner.loop()
+        finally:
+            runner.command("exit")
+            marker.unlink(missing_ok=True)
+            if server.app.browser:
+                server.app.browser.close()
+            server.shutdown()
+            server.server_close()
+
+
+def main(args):
+    if args[0]=="describe":
+        print(json.dumps(describe(),indent=2))
+        return
+    if args[0]=="doctor":
+        print(json.dumps(capabilities(),indent=2))
+        return
+    store = Store()
+    if args[0]=="start":
+        if os.name=="nt" and "--tray" in args:
+            # Keep the same Python interpreter and environment when detaching the BAT.
+            child = subprocess.Popen([sys.executable,"-m","autoweb",*(v for v in args if v!="--tray")],
+                cwd=ROOT,creationflags=subprocess.CREATE_NO_WINDOW,stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            try:
+                require(child.wait(1)==0,"Cannot start the runner. Use python -m autoweb start for diagnostics.")
+            except subprocess.TimeoutExpired:
+                pass
+            return
+        return start(store,"--background" in args)
+    cli = argparse.ArgumentParser(prog="autoweb jobs")
+    cli.add_argument("action",choices=["list","history","run","check","import","export","enable","disable","template"])
+    cli.add_argument("item",nargs="?")
+    cli.add_argument("--json",action="store_true")
+    ns = cli.parse_args(args[1:])
+    item = ns.item
+    if ns.action in ("list","history"):
+        data = store.state()["jobs" if ns.action=="list" else "runs"]
+        if ns.action=="list":
+            data = [dict(id=j["id"],name=j["name"],enabled=j["enabled"],trigger=j["trigger"]["kind"]) for j in data]
+    elif not item:
+        cli.error("Choose a job ID or definition file.")
+    elif ns.action=="template":
+        from .templates import templates
+        data = next((j for j in templates() if j["id"]==item),None)
+        require(data,"Choose a template from Studio.")
+    elif ns.action=="import":
+        data = store.save(json.loads(Path(item).read_text(encoding="utf-8-sig")),enabled=False)
+    elif ns.action=="check":
+        data = plan(json.loads(Path(item).read_text(encoding="utf-8-sig")) if item.endswith(".json") else store.job(item))
+    elif ns.action=="export":
+        data = store.job(item)
+    elif ns.action in ("enable","disable"):
+        data = store.save(store.job(item),enabled=ns.action=="enable")
+    else:
+        rid = store.queue(item)
+        data = dict(id=rid,status=store.get(rid)["status"],next="Start AutoWeb to process the queue.")
+    print(json.dumps(data,indent=2))

@@ -6,3 +6,13 @@ from .common import write_workbook, migrate, prepare_rows, render_report, iter_d
 
 __all__ = ["Browser", "Page", "Locator", "AsyncBrowser", "AsyncPage", "AsyncLocator",
            "AutoWebError", "migrate", "prepare_rows", "render_report", "iter_data", "write_rows", "write_workbook", "recovery", "read_data", "write_data", "window_control"]
+
+
+def __getattr__(name):
+    if name == "Job":
+        from .jobs.model import Job
+        return Job
+    raise AttributeError(name)
+
+
+__all__.append("Job")

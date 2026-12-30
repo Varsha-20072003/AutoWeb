@@ -61,4 +61,7 @@ browser.run(items, job, workers=2, interval=0) passes (page, item, index) to Pyt
 
 ## Experimental Windows integration
 
-window_control("probe") or windowControl({action:'probe'}) checks Windows UI Automation through built-in Windows PowerShell. Use find with an exact window title and an accessible control name. Only one matching visible document and one matching enabled, non-password control are accepted. invoke also requires approved=True. This adapter has no DOM or network access and is separate from Browser permissions. It cannot validate a site's origin. Verify the active window yourself before invoking a control. Use only where Windows policy permits scripts. Windows validation is pending.
+window_control("probe") or windowControl({action:'probe'}) checks Windows UI Automation through the native Windows COM adapter. Use find with an exact window title and an accessible control name. Only one matching visible document and one matching enabled, non-password control are accepted. invoke also requires approved=True. This adapter has no DOM or network access and is separate from Browser permissions. It cannot validate a site's origin. Verify the active window yourself before invoking a control. Use only where Windows policy permits accessibility automation. Windows validation is pending.
+
+
+See [the job API and commands](runner.md) for the Python Job builder, queueJob, scheduling, desktop actions, and the action catalogue.

@@ -2,6 +2,10 @@
 
 Use an independently trusted copy of dist/setup.py. Each generated installer pins exactly one SHA-256 digest. Review the installer before running it. It connects only to the aiaska.me API, rejects redirects, uses normal HTTPS certificate verification and prompts for a password using getpass. Use a strong unique shared password for the three release notes. Never put credentials in arguments, code or Git.
 
+## Updating to the 4.0 beta
+
+Exit the runner before any update. The same 3.1 or later installer can select the beta using its independent release digest. Prior releases stay in their existing tabs. After verifying the update, launch the BAT in tools and run the offline sample before trying a real job. For Windows checks see [the pilot guide](runner.md). A rollback restores the previous managed files. It does not remove user data or clear job approvals.
+
 ## Updating to 3.1 or 3.2
 
 If you already have the outer 3.1 installer, keep it. Version 3.2 uses the same release tabs.

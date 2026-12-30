@@ -1,0 +1,311 @@
+"""Run one immutable job snapshot in a separate worker. No shell or eval steps."""
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+import json
+import operator
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+from ..common import iter_data, read_data, write_data, write_rows, write_workbook
+from ..sync_api import Browser
+from .model import DATA, RISK, filename, fingerprint, integer, require, validate, web_url
+from .store import Store, digest, grant, regular
+
+
+def table(path, sheet=None):
+    path = regular(path)
+    require(path.suffix.lower() in DATA, "Choose a supported table.")
+    data = read_data(path, sheet=sheet or None)
+    require(isinstance(data,list) and all(isinstance(r,dict) for r in data), "Expected a list of records.")
+    return data
+
+
+def index(rows, key):
+    result = {}
+    for r in rows:
+        require(key in r and r[key] is not None and str(r[key]).strip() and r[key] not in result,
+                "Missing or duplicate key. Check the ID column.")
+        result[r[key]] = r
+    return result
+
+
+def transform(rows, s):
+    op, key, column = s["op"], s.get("key"), s.get("column")
+    if op == "validate":
+        columns = s.get("required", [])
+        if isinstance(columns,str):
+            columns = [c.strip() for c in columns.split(",") if c.strip()]
+        require(len(rows) >= s.get("minimum",1) and len(rows) == s.get("expected",len(rows)),
+                "Row count outside the configured range.")
+        require(all(r.get(k) is not None and str(r[k]).strip() for r in rows for k in columns),
+                "A required column or value is missing.")
+        if key:
+            index(rows,key)
+    elif op == "clean":
+        found = set()
+        result = []
+        for r in rows:
+            row = {k:v.strip() if isinstance(v,str) else v for k,v in r.items()}
+            marker = fingerprint(row[key] if key else row)
+            if marker not in found:
+                result.append(row)
+                found.add(marker)
+        return result
+    elif op == "filter":
+        return [r for r in rows if str(r[column]) == str(s["equals"])]
+    elif op == "sort":
+        return sorted(rows,key=lambda r:r[column],reverse=s.get("descending",False))
+    elif op == "map":
+        mapping = s["columns"]
+        require(mapping and len(set(mapping.values()))==len(mapping), "Choose distinct output columns.")
+        return [{v:r[k] for k,v in mapping.items()} for r in rows]
+    elif op == "calculate":
+        fn = {"+":operator.add,"-":operator.sub,"*":operator.mul,"/":operator.truediv}[s["operator"]]
+        return [{**r, column:str(fn(Decimal(str(r[s["left"]])), Decimal(str(r[s["right"]]))))} for r in rows]
+    elif op == "group":
+        totals = {}
+        for r in rows:
+            total = totals.setdefault(r[key], {"group":r[key], "count":0, "total":Decimal(0)})
+            total["count"] += 1
+            if column:
+                total["total"] += Decimal(str(r[column]))
+        return [{**r, "total":str(r["total"])} for r in totals.values()]
+    elif op == "merge":
+        other = table(s["file"])
+        all_rows = rows + other
+        require(all(r.keys() == all_rows[0].keys() for r in all_rows), "Table columns differ.")
+        return all_rows
+    elif op in ("compare", "join"):
+        left, right = index(rows,key), index(table(s["file"]),key)
+        if op == "join":
+            return [{**r, **{"match."+k:v for k,v in right.get(i,{}).items() if k!=key}} for i,r in left.items()]
+        return [{"id":i,"change":"added" if i not in right else "removed" if i not in left else "changed"}
+                for i in dict.fromkeys([*left,*right]) if left.get(i)!=right.get(i)]
+    else:
+        raise ValueError("Unknown data action.")
+    return rows
+
+
+def deliver(page, s, output):
+    """Require an unambiguous, empty composer and a fresh receipt. Never retry a send."""
+    def target(key):
+        loc = page.locator(s[key+"Selector"])
+        require(loc.count()==1, "Expected one conversation control.")
+        return loc
+
+    def verify():
+        require(page.url()==s["url"] and target("account").text().strip()==s["account"],
+                "Check the conversation and signed-in work account.")
+    page.wait_for(s["accountSelector"])
+    verify()
+    require(not page.locator(s["attachmentSelector"]).count() and not target("message").value(),
+            "Review the existing draft before attaching anything.")
+    before = page.locator(s["receiptSelector"]).count()
+    verify()
+    target("file").upload(output.name,approval="deliver")
+    page.wait_for(s["attachmentSelector"])
+    require(target("attachment").text().strip()==output.name,"Check the uploaded file.")
+    verify()
+    target("message").fill(s["message"],approval="deliver")
+    verify()
+    require(target("attachment").text().strip()==output.name,"Attachment changed.")
+    target("send").click(approval="deliver")
+    for _ in range(40):
+        if page.url()==s["url"] and page.locator(s["receiptSelector"]).count() == before+1:
+            return
+        time.sleep(.25)
+    raise ValueError("No new receipt. Inspect the conversation before retrying.")
+
+
+def browser_action(s,folder,rows,output):
+    op = s["op"]
+    url = s["flow"]["url"] if op=="web" else s["url"]
+    origin = web_url(url)
+    names = s.get("approvals",[]) if op=="web" else [op]
+    if op == "deliver":
+        require(output and regular(output).parent==folder and output.suffix.lower() in DATA, "Choose a generated table.")
+        allowed = {k.strip() for k in s["allowedColumns"].split(",") if k.strip()}
+        require(rows and allowed and all(set(r) == allowed for r in rows), "Output columns differ from the approved set.")
+        require(all(set(r)==allowed for r in iter_data(output)), "Unexpected fields in the exported file.")
+    with Browser(s.get("browser","edge"), origins=[origin], strict=True, approvals={origin:names},
+                 profile="jobs", download_dir=folder, upload_dir=folder if op=="deliver" else None,
+                 timeout=20000,launch_timeout=60000) as browser:
+        if op == "web":
+            result = browser.run_workflow(s["flow"],inputs=s.get("inputs",{}),rows=rows)
+            return result["rows"], output
+        page = browser.new_page()
+        page.goto(url)
+        if op == "monitor":
+            page.wait_for(s.get("css","body"))
+            require(s.get("contains","") in page.locator(s.get("css","body")).text(),"Expected content missing.")
+        elif op == "download":
+            page.download(page.locator(s["css"]),s["name"],approval="download")
+            output = regular(folder / s["name"])
+        else:
+            deliver(page,s,output)
+    return rows, output
+
+
+def sql_step(s,source,store,folder):
+    from tools.sql_script import run_script, parse_script
+    require(source.stat().st_size <= 512*1024,"SQL file too large.")
+    text = source.read_text(encoding="utf-8-sig")
+    for tag, days in (("{{today}}",0),("{{yesterday}}",1)):
+        text = text.replace(tag,(date.today()-timedelta(days=days)).isoformat())
+    steps = parse_script(text)
+    browser = s.get("browser","edge")
+    url = s.get("url")
+    require(url, "Configure and review the exact SQL Lab URL in the job.")
+    context = {k:s[k] for k in ("database","catalog","schema") if s.get(k)}
+    # A stable path preserves the existing SQL journal across queue retries.
+    path = store.root / "Jobs" / (fingerprint([url,browser,context,steps]) + ".sql")
+    if not path.exists():
+        with path.open("x",encoding="utf-8",newline="") as stream:
+            stream.write(text)
+    require(regular(path).read_text(encoding="utf-8")==text, "SQL snapshot changed.")
+    export = steps[-1]["kind"]=="select" or s.get("each") and any(st["kind"]=="select" for st in steps)
+    result = run_script(path,s.get("limit",10),folder/"results.csv" if export else None,
+                        url=url,browser=browser,allow_create=s.get("create",False),
+                        each=s.get("each",False),context=context)
+    return result[-1] if isinstance(result,list) else result
+
+
+def execute(store, ident):
+    run = store.get(ident)
+    job = validate(json.loads(run["spec"]))
+    require(run["status"]=="running" and grant(job,run["sha"])==run["approval"], "Run is not authorized.")
+    folder = store.root/"Output"/(datetime.now().strftime("%Y%m%d-%H%M%S-")+ident)
+    folder.mkdir(mode=0o700)
+    source = output = None
+    if run["source"]:
+        work = store.root/"Processing"/ident
+        work.mkdir(mode=0o700)
+        source = work / ("input"+Path(run["source"]).suffix.lower())
+        with source.open("xb") as stream:
+            require(digest(run["source"],stream)==run["sha"],"Input changed after it was queued. Submit it again.")
+    rows = []
+    pending = False
+    skip = 0
+    last = None
+    try:
+        for number,s in enumerate(job["steps"],1):
+            if skip:
+                skip -= 1
+                continue
+            op = s["op"]
+            with store.db() as db:
+                db.execute("INSERT INTO timeline VALUES(?,?,?,?,NULL)",(ident,number,op,time.time()))
+                db.execute("UPDATE runs SET step=?,message=? WHERE id=?", (number,op,ident))
+            if op=="sample":
+                rows = [{"region":"North","amount":"25"},{"region":"South","amount":"12"},{"region":"North","amount":"11"}]
+            elif op=="guard":
+                if len(rows)<s["minimum"]:
+                    skip = s["skip"]
+            elif op=="stream":
+                output = folder/filename(s["name"])
+                require(not output.exists(),"Choose a distinct output name.")
+                required = s.get("required",[])
+                if isinstance(required,str):
+                    required = [c.strip() for c in required.split(",") if c.strip()]
+                write_rows(output,iter_data(source),required=required,key=s.get("key"),
+                           expected_rows=s.get("expected"),safe_csv=True)
+            elif op=="read":
+                rows = table(output or source,s.get("sheet"))
+            elif op=="combine":
+                files = sorted(Path(s["folder"]).glob(s["pattern"]))
+                require(files, "No files matched.")
+                rows = []
+                for part in files:
+                    rows = transform(rows,dict(op="merge",file=part))
+            elif op=="export":
+                output = folder/filename(s["name"])
+                require(not output.exists(),"Choose a distinct output name.")
+                if output.suffix.lower()==".xlsx":
+                    sheets = {"Summary":[{"records":len(rows)}]}
+                    if rows:
+                        sheets["Data"] = rows
+                    write_workbook(output,sheets)
+                else:
+                    write_data(output,rows,safe_csv=True)
+            elif op=="split":
+                size = s["size"]
+                require(integer(size,1,1000000),"Enter a positive number of rows.")
+                for i in range(0,len(rows),size):
+                    output = folder/f"part-{number}-{1+i//size}.csv"
+                    write_data(output,rows[i:i+size],safe_csv=True)
+            elif op in ("copy","archive"):
+                dest = (store.root/"Archive"/(ident+"-"+source.name)) if op=="archive" else folder/filename(s["name"])
+                require(dest.suffix.lower()==source.suffix.lower(), "Keep the original file type.")
+                with source.open("rb") as data, dest.open("xb") as stream:
+                    shutil.copyfileobj(data,stream)
+                if op=="copy":
+                    output = dest
+            elif op=="sql":
+                pending = True
+                output = sql_step(s,source,store,folder)
+                pending = False
+                if output and any(follow["op"] not in ("archive","handoff","delay","read") for follow in job["steps"][number:]):
+                    rows = table(output)
+            elif op=="python":
+                require(digest(source)==run["sha"],"The reviewed script changed.")
+                env = {k:v for k,v in os.environ.items() if k.upper() in (
+                    "PATH","SYSTEMROOT","WINDIR","TEMP","TMP","USERPROFILE","LOCALAPPDATA","APPDATA")}
+                pending = True
+                output = folder / "stdout.txt"
+                with output.open("xb") as out, (folder/"stderr.txt").open("xb") as err:
+                    subprocess.run([sys.executable,"-I",str(source),*s.get("args",[])],cwd=folder,
+                                   stdin=subprocess.DEVNULL,stdout=out,stderr=err,env=env,check=True)
+                pending = False
+            elif op in ("monitor","download","web","deliver"):
+                if op=="deliver":
+                    require(last=="export","Delivery requires a fresh export.")
+                pending = op in RISK
+                rows, output = browser_action(s,folder,rows,output)
+                pending = False
+            elif op=="desktop":
+                from .desktop import act
+                pending = True
+                act(s)
+                pending = False
+            elif op=="delay":
+                time.sleep(s["seconds"])
+            elif op=="handoff":
+                packet = folder/"Copilot.txt"
+                with packet.open("x",encoding="utf-8") as stream:
+                    stream.write(f"Destination  {s.get('destination','Copilot')}\n{ s.get('message','Review this result.') }\n"
+                                 f"Result  {output.name if output else 'See this folder'}\n"
+                                 f"Rows in memory  {len(rows)}\nReview before attaching. Nothing has been sent.\n")
+                output = output or packet
+            else:
+                rows = transform(rows,s)
+            with store.db() as db:
+                db.execute("UPDATE timeline SET end=? WHERE run=? AND step=?",(time.time(),ident,number))
+            last = op
+        store.finish(ident,"done",f"Completed {len(job['steps'])} steps.",output or folder)
+    except Exception as exc:
+        message = str(exc) if type(exc) is ValueError and _internal_message(exc) else (
+            f"{type(exc).__name__} during {op}. Check inputs, controls and permissions.")
+        if pending:
+            message += " Verify the outcome before another run."
+        store.finish(ident,"uncertain" if pending else "failed",message,folder)
+
+
+def _internal_message(exc):
+    tb = exc.__traceback__
+    while tb.tb_next:
+        tb = tb.tb_next
+    return tb.tb_frame.f_code.co_name == "require"
+
+
+if __name__ == "__main__":
+    if sys.stdin.buffer.readline() != b"GO\n":
+        sys.exit(2)
+    store = Store()
+    try:
+        execute(store,sys.argv[1])
+    except Exception:
+        store.finish(sys.argv[1],"failed","Check that the input still matches the reviewed file and is readable.")

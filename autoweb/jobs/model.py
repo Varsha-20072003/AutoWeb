@@ -1,0 +1,252 @@
+"""The shared job contract. A definition carries no execution grants."""
+import hashlib
+import json
+import os
+from pathlib import Path, PureWindowsPath
+import re
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[2]
+VERSION = (ROOT / "VERSION").read_text().strip()
+TRIGGERS = ("manual", "watch", "interval", "daily", "weekdays", "startup", "after", "application")
+BROWSERS = ("edge", "chrome", "chromium")
+LIMITS = (10, 100, 1000, 10000, 100000, 1000000, 2000000)
+DESKTOP = ("launch", "focus", "wait", "move", "minimize", "maximize", "restore", "close",
+           "invoke", "fill", "click", "double", "drag", "scroll", "shortcut", "copy", "paste")
+# Field names drive both the visual editor and the machine-readable action guide.
+ACTIONS = {
+    "stream": ("Stream and validate a large table", "name required key expected"),
+    "sample": ("Load three sample rows", ""),
+    "read": ("Read the input table", "sheet"),
+    "validate": ("Check columns, unique keys and counts", "required key minimum expected"),
+    "clean": ("Trim and remove duplicates", "key"),
+    "filter": ("Keep matching rows", "column equals"),
+    "sort": ("Sort by column", "column descending"),
+    "map": ("Keep and rename columns", "columns"),
+    "calculate": ("Calculate two numeric columns", "left operator right column"),
+    "group": ("Count and total by group", "key column"),
+    "compare": ("Compare to a second file", "file key"),
+    "join": ("Match rows by unique ID", "file key"),
+    "merge": ("Append a matching table", "file"),
+    "combine": ("Combine matching files in a folder", "folder pattern"),
+    "export": ("Save a report in this run", "name"),
+    "split": ("Split into smaller CSV files", "size"),
+    "archive": ("Archive a copy of the input", ""),
+    "copy": ("Copy the input with a new name", "name"),
+    "sql": ("Run reviewed SQL in SQL Lab", "url browser limit create each database catalog schema"),
+    "python": ("Run reviewed Python with your account permissions", "args"),
+    "monitor": ("Check visible website text", "url browser css contains"),
+    "download": ("Download from an approved page", "url browser css name"),
+    "web": ("Run a recorded browser workflow", "browser flow inputs approvals"),
+    "desktop": ("Control an approved Windows application", "action app title control value x y width height endX endY dpi"),
+    "delay": ("Wait for a fixed number of seconds", "seconds"),
+    "guard": ("Skip steps when a row count check fails", "minimum skip"),
+    "handoff": ("Prepare a local Copilot return packet", "destination message"),
+    "deliver": ("Send a reviewed report to a pinned web conversation",
+                "url account accountSelector fileSelector attachmentSelector messageSelector sendSelector receiptSelector message browser allowedColumns"),
+}
+RISK = {"sql", "python", "desktop", "web", "download", "deliver"}
+DATA = (".csv", ".tsv", ".xlsx", ".json", ".jsonl", ".sqlite", ".sqlite3")
+
+
+def home():
+    return Path(os.environ.get("AUTOWEB_HOME") or
+                Path(os.environ.get("LOCALAPPDATA") or Path.home()) / ".autoweb" / "runner").absolute()
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def fingerprint(value):
+    return hashlib.sha256(encode(value).encode()).hexdigest()
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def integer(value, low=0, high=86400):
+    return type(value) is int and low <= value <= high
+
+
+def filename(name):
+    require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_. -]{0,119}", name)
+            and not name.endswith((".", " ")) and not re.fullmatch(
+                r"CON|AUX|NUL|PRN|COM[1-9]|LPT[1-9]", name.partition(".")[0].strip().upper()),
+            "Choose a simple file name without folders or reserved names.")
+    return name
+
+
+def web_url(value):
+    url = urlsplit(value)
+    require(url.hostname and not url.username and not url.password and
+            (url.scheme == "https" or url.scheme == "http" and url.hostname == "127.0.0.1")
+            and not re.search(r"[\s\\@]", value), "Use a clean HTTPS address without credentials.")
+    return url.scheme + "://" + url.netloc
+
+
+def slug(name):
+    return re.sub("[^a-z0-9]+", "-", name.lower()).strip("-")[:60]
+
+
+def validate(job):
+    require(isinstance(job, dict) and job.get("version") == 1, "Expected a version 1 job.")
+    require(not {"enabled","error","grants","approval"} & set(job), "Keep runtime state outside job definitions.")
+    require(isinstance(job.get("name"), str) and 1 <= len(job["name"].strip()) <= 100
+            and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", job.get("id", "")), "Choose a job name and short ID.")
+    t = job.get("trigger", {})
+    require(isinstance(t, dict) and t.get("kind") in TRIGGERS, "Choose a trigger.")
+    require(not job.get("source") or isinstance(job["source"],str), "Choose a local input file.")
+    require(not (t["kind"]=="watch" and job.get("source")), "Use the watched input or a single source, not both.")
+    kind = t["kind"]
+    if kind in ("daily", "weekdays"):
+        require(re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", t.get("time", "")), "Use a local time in HH:MM.")
+    if t.get("days"):
+        require(isinstance(t["days"],list) and all(integer(d,0,6) for d in t["days"]), "Choose weekdays 0 to 6.")
+    if kind == "watch":
+        require(t.get("folder") and re.fullmatch(r"[\w.*? -]+", t.get("pattern", "")), "Choose an inbox and file pattern.")
+    if kind == "application":
+        require(t.get("app") and PureWindowsPath(t["app"]).is_absolute(), "Choose the full application path.")
+    if kind == "interval":
+        require(integer(t.get("minutes"), 1, 525600), "Enter a positive interval in minutes.")
+    if kind == "after":
+        require(t.get("job") and t["job"] != job["id"], "Choose a different job as the prerequisite.")
+    if t.get("window"):
+        require(re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d", t["window"]),
+                "Use HH:MM-HH:MM for the run window.")
+    require(integer(job.get("timeout", 3600), 1, 86400) and integer(job.get("priority", 5), 0, 10)
+            and integer(job.get("expires", 0), 0, 525600), "Check priority, timeout or expiry.")
+    steps = job.get("steps")
+    require(isinstance(steps, list) and 1 <= len(steps) <= 200, "Choose between 1 and 200 actions.")
+    source = kind in ("watch", "after") or job.get("source")
+    for i, s in enumerate(steps):
+        require(isinstance(s, dict) and s.get("op") in ACTIONS, "Choose a supported action.")
+        op = s["op"]
+        require(set(s) <= {"op", *ACTIONS[op][1].split()}, "Unexpected field for " + op)
+        if op in ("read", "stream", "sql", "python", "copy", "archive"):
+            require(source, "Choose a source file or an inbox.")
+        if op in ("copy", "download", "export"):
+            name = filename(s.get("name"))
+            if op == "export":
+                require(name.lower().endswith(DATA), "Choose CSV, TSV, XLSX, JSON, JSONL or SQLite.")
+            else:
+                require(name.lower().endswith(DATA + (".pdf", ".txt")), "Choose an approved document type.")
+        if op == "stream":
+            require(filename(s.get("name")).lower().endswith((".csv",".tsv",".jsonl")), "Stream to CSV, TSV or JSONL.")
+        if op == "guard":
+            require(integer(s.get("minimum")) and integer(s.get("skip"),1,len(steps)-i-1),
+                    "Set a minimum row count and select how many following steps to skip.")
+        if op == "sql":
+            require(s.get("limit", 10) in LIMITS and type(s.get("create", False)) is bool,
+                    "Choose an exact SQL Lab limit and explicitly enable CREATE when required.")
+            if s.get("url"):
+                from tools.sql_script import site
+                site(s["url"])
+        if op == "python":
+            require(isinstance(s.get("args", []), list) and all(isinstance(x, str) for x in s.get("args", [])),
+                    "Use a JSON list of literal arguments.")
+        if op == "web":
+            flow = s.get("flow")
+            require(isinstance(flow, dict) and flow.get("steps") and not flow.get("skipped"),
+                    "Supply a recorded workflow and resolve any omitted interactions.")
+            web_url(flow["url"])
+            require(isinstance(flow["steps"],list) and len(flow["steps"])<=1000 and
+                    all(isinstance(step,dict) and isinstance(step.get("action"),str) for step in flow["steps"]),
+                    "Choose a supported browser workflow.")
+            require(isinstance(s.get("approvals",[]),list) and isinstance(s.get("inputs",{}),dict),
+                    "Use a list of approval names and a map of input values.")
+            for step in flow["steps"]:
+                if step["action"] in ("fill","click","select","check","uncheck","press","download"):
+                    require(step.get("approval") and step["approval"] in s.get("approvals",[]),
+                            "Name and approve every browser write in the workflow.")
+        if op in ("monitor", "download", "deliver"):
+            web_url(s.get("url", ""))
+        if op == "deliver":
+            require(i>0 and steps[i-1]["op"]=="export" and steps[i-1]["name"].lower().endswith((".csv",".tsv",".jsonl"))
+                    and isinstance(s.get("allowedColumns"),str), "Export a CSV, TSV or JSONL immediately before delivery. List approved columns.")
+            require(i == len(steps)-1 and all(s.get(k) for k in ACTIONS[op][1].split() if k != "browser")
+                    and urlsplit(s["url"]).path.strip("/") and s["url"].startswith("https://"),
+                    "Pin the exact work conversation, account, attachment and receipt controls.")
+        if op == "desktop":
+            require(s.get("action") in DESKTOP and PureWindowsPath(s.get("app", "")).is_absolute() and
+                    (s["action"] == "launch" or s.get("title")), "Choose the application and exact window title.")
+            if s["action"] in ("click", "double", "drag", "scroll"):
+                require(all(integer(s.get(k), 1) for k in ("width", "height", "dpi")),
+                        "Record the window size and display scaling before replay.")
+        for field in {
+            "compare":("key",),"join":("key",),"group":("key",),"calculate":("column","operator","left","right"),
+            "filter":("column","equals"),"sort":("column",),"download":("css",),"map":("columns",)
+        }.get(op,()):
+            require(s.get(field) is not None and s.get(field)!="", "Supply "+field+" for "+op+".")
+        if op=="desktop" and s["action"] in ("invoke","fill"):
+            require(s.get("control") and (s["action"]!="fill" or "value" in s), "Choose a control and fill value.")
+        if op=="split":
+            require(integer(s.get("size"),1,1000000),"Set a positive file size in rows.")
+        if op=="delay":
+            require(integer(s.get("seconds"), 1, 3600), "Wait between 1 and 3600 seconds.")
+        if op in ("compare", "join", "merge"):
+            require(s.get("file"), "Choose the second table.")
+        if op == "combine":
+            require(s.get("folder") and re.fullmatch(r"[\w.*? -]+", s.get("pattern", "")), "Choose a folder and pattern.")
+        if "browser" in s:
+            require(s["browser"] in BROWSERS, "Choose an installed browser.")
+    return job
+
+
+def describe():
+    return dict(version=VERSION, jobVersion=1, triggers=TRIGGERS, limits=LIMITS, desktop=DESKTOP,
+                actions={k: dict(label=v[0], fields=v[1].split(), review=k in RISK) for k,v in ACTIONS.items()})
+
+
+def plan(job):
+    validate(job)
+    return [{"step": i, "action": ACTIONS[s["op"]][0], "review": s["op"] in RISK}
+            for i, s in enumerate(job["steps"], 1)]
+
+
+class Job:
+    """Construct a local job. Saving registers it. Execution grants stay in the local runner."""
+    input = "$input"
+
+    def __init__(self, name, *, id=None, source=None, **options):
+        self.spec = dict(version=1, name=name, id=id or slug(name), trigger={"kind":"manual"}, steps=[], **options)
+        if source:
+            self.spec["source"] = str(source)
+
+    def trigger(self, kind, **options):
+        self.spec["trigger"] = dict(kind=kind, **options)
+        return self
+
+    def watch_folder(self, folder, pattern="*.csv"):
+        return self.trigger("watch", folder=str(folder), pattern=pattern)
+
+    def step(self, op, **options):
+        self.spec["steps"].append(dict(op=op, **options))
+        return self
+
+    def sql_lab(self, file="$input", **options):
+        if file != self.input:
+            self.spec["source"] = str(file)
+        return self.step("sql", **options)
+
+    def validate(self, required=(), **options):
+        return self.step("validate", required=list(required), **options)
+
+    def export_excel(self, name):
+        return self.step("export", name=str(name).removeprefix("Output/"))
+
+    def archive_input(self):
+        return self.step("archive")
+
+    def preview(self):
+        return plan(self.spec)
+
+    def save(self):
+        from .store import Store
+        return Store().save(self.spec)
+
+    def run(self):
+        from .store import Store
+        return Store().queue(self.spec["id"])

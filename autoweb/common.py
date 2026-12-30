@@ -21,7 +21,7 @@ def read_data(path, *, sheet=None):
     if ext in (".xlsx", ".sqlite", ".sqlite3"):
         from .tools.sheets import read_sheet
         return read_sheet(path, sheet)
-    if ext in (".csv", ".jsonl"):
+    if ext in (".csv", ".tsv", ".jsonl"):
         return list(iter_data(path))
     with path.open(encoding="utf-8-sig") as stream:
         return parse_json(stream.read())
@@ -62,7 +62,7 @@ def write_data(path, data, *, safe_csv=False):
         return write_sheet(path, data)
     if path.suffix.lower() == ".jsonl":
         return write_rows(path, data)
-    if path.suffix.lower() == ".csv":
+    if path.suffix.lower() in (".csv", ".tsv"):
         rows = list(data)
         keys = list(dict.fromkeys(k for row in rows for k in row))
         expanded = ({key: row.get(key) for key in keys} for row in rows)
@@ -157,20 +157,17 @@ class Scope(Remote, Generic[_Locator]):
 
 def window_control(action="probe", *, title=None, name=None, approved=False):
     """Windows only. Find a named visible web control or explicitly invoke it."""
-    import subprocess
     from .bridge import AutoWebError
 
     if action not in ("probe", "find", "invoke") or (action != "probe" and not (title and name)):
         raise ValueError("Supply exact window and control names")
     if action == "invoke" and approved is not True:
         raise AutoWebError("Approval", "Explicit approval required")
-    script = Path(__file__).parent / "tools" / "window.ps1"
-    request = json.dumps(dict(title=title, name=name, action=action, approved=approved))
-    result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File", str(script)],
-                            input=request + "\n", capture_output=True, timeout=10, encoding="utf-8")
-    if result.returncode:
-        raise AutoWebError("Accessibility", "Check Windows policy and unique visible control names")
-    return json.loads(result.stdout)
+    from .jobs.desktop import legacy
+    try:
+        return legacy(action, title, name, approved)
+    except (OSError, ValueError) as exc:
+        raise AutoWebError("Accessibility", "Check Windows policy and unique visible control names") from exc
 
 
 class Waits:

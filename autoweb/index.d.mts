@@ -208,3 +208,4 @@ export interface Page {
   harvest(options: Harvest): Promise<HarvestReport | Row[]>;
 }
 export function generate(flow: Workflow, language?: 'python'|'javascript', browser?: BrowserName): string;
+export function queueJob(id:string):Promise<{id:string;status:string;next:string}>;

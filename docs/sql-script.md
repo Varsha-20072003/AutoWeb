@@ -1,6 +1,6 @@
 # Run a SQL Lab script from Python
 
-The script runner opens a configured SQL Lab page, uses the active editor and submits one selected statement at a time without prompts. A script ending in a SELECT produces one local CSV. A script ending in CREATE finishes without a CSV. Earlier SELECT results are not downloaded.
+The script runner opens a configured SQL Lab page, uses the active editor and submits one selected statement at a time without prompts. A script ending in a SELECT produces one local CSV. A script ending in CREATE finishes without a CSV. Add `--each` to export each SELECT into a separate numbered CSV. The [job dashboard](runner.md) offers the same choice and can schedule runs.
 
 Use this only with permission to automate the site, store a dedicated browser profile and run the reviewed statements. No credentials, database clients, drivers or new pip packages are required. If the site requires authentication, complete it through the approved browser workflow first. AutoWeb does not handle authentication or override site security.
 

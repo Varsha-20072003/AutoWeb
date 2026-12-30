@@ -13,6 +13,9 @@ import setup  # noqa: E402
 
 
 def build(paths, commit=None, *, compressed=True):
+    # Repository instructions stay at the Git root. The installed copy lives in
+    # docs so the 3.1 standalone installer can keep its original allowlist.
+    paths = [path for path in paths if path != "AGENTS.md"]
     setup.validate_paths(paths)
     files = {}
     for name in sorted(paths):

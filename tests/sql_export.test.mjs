@@ -183,3 +183,13 @@ test('SQL script waits for a durable checkpoint, refuses stale results and stops
     assert.deepEqual(requests,[]);
   }
 });
+
+test('export each SELECT uses distinct fresh links, and context mismatches stop before Run',async t=>{
+  const {run,requests,target,page}=await fixture(t,'sql-script.html');
+  const pair=[{number:1,kind:'select',sql:'SELECT 1'},{number:2,kind:'select',sql:'SELECT 2'}];
+  await assert.rejects(run('each',{steps:pair,each:true,context:{database:'missing'}}),/does not match/);
+  assert.equal((await page.send('Runtime.evaluate',{expression:'window.job.runs.length'})).result.value,0);
+  await run('each',{steps:pair,each:true});
+  assert.deepEqual(requests,['/api/v1/sqllab/export/stage1/','/api/v1/sqllab/export/stage2/']);
+  for (const n of [1,2]) assert.ok(existsSync(target.replace('result.csv','stage-'+n+'.csv')));
+});

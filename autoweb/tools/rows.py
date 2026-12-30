@@ -44,7 +44,7 @@ def csv_cell(value):
 
 def _format(path):
     ext = path.suffix.lower()
-    if ext not in (".csv", ".jsonl"):
+    if ext not in (".csv", ".tsv", ".jsonl"):
         raise ValueError("Streaming requires CSV or JSONL")
     return ext
 
@@ -59,8 +59,8 @@ def iter_data(path):
     path = Path(path)
     ext = _format(path)
     with path.open(encoding="utf-8-sig", newline="") as stream:
-        if ext == ".csv":
-            reader = csv.reader(stream, strict=True)
+        if ext in (".csv", ".tsv"):
+            reader = csv.reader(stream, strict=True, delimiter="\t" if ext == ".tsv" else ",")
             names = next((fields for fields in reader if fields), None)
             if not names:
                 return
@@ -97,7 +97,7 @@ def write_rows(path, rows, *, columns=None, required=(), key=None, expected_rows
         with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False,
                                          encoding="utf-8", newline="") as stream:
             temp = Path(stream.name)
-            writer = csv.writer(stream)
+            writer = csv.writer(stream, delimiter="\t" if ext == ".tsv" else ",")
             for row in rows:
                 count += 1
                 if not isinstance(row, dict):
@@ -113,7 +113,7 @@ def write_rows(path, rows, *, columns=None, required=(), key=None, expected_rows
                     if not columns.keys() <= row.keys():
                         raise ValueError(f"Missing mapped column at row {count}")
                     row = {dest: row[src] for src, dest in columns.items()}
-                if ext == ".csv":
+                if ext in (".csv", ".tsv"):
                     if names is None:
                         names = list(row)
                         _names(names)

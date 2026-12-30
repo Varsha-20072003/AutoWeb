@@ -1,6 +1,9 @@
-# AutoWeb 3.2.0 — Copilot Handover Guide
+# AutoWeb 4 beta — Copilot handover
 
-This file is installed automatically inside `AutoWeb\docs\copilot-handover.md` as part of AutoWeb 3.2.0. Share it with **VS Code GitHub Copilot Chat** (attach it via `#file:docs/copilot-handover.md`, or copy it into your *separate* custom automation workspace as `.github/copilot-instructions.md`) or **Microsoft Copilot** (upload/paste it) whenever you want help writing, debugging, or operating AutoWeb scripts, workflows, or projects on your laptop.
+Start with [the engineering handover](AGENTS.md) and [the runner guide](runner.md). Use `tools\Start-AutoWeb.bat` or `python -m autoweb start` for the job dashboard. Use `python -m autoweb describe --json` for action names. The commands below describe the underlying browser library and its separate browser debugger. Verify the Windows pilot before assuming native actions are available. Never upload work records to obtain support.
+
+
+This file is installed automatically inside `AutoWeb\docs\copilot-handover.md` as part of AutoWeb 4.0.0-beta.1. Share it with **VS Code GitHub Copilot Chat** (attach it via `#file:docs/copilot-handover.md`, or copy it into your *separate* custom automation workspace as `.github/copilot-instructions.md`) or **Microsoft Copilot** (upload/paste it) whenever you want help writing, debugging, or operating AutoWeb scripts, workflows, or projects on your laptop.
 
 > **Important:** Do **not** edit files inside the managed `AutoWeb` installation folder (`autoweb/`, `docs/`, `tools/`, `tests/`, `setup.py`, `VERSION`), because `setup.py verify` checks managed files and `setup.py update` blocks modified files. Keep your own scripts and projects in a separate folder.
 
@@ -8,7 +11,7 @@ This file is installed automatically inside `AutoWeb\docs\copilot-handover.md` a
 
 ## Prompt for Copilot (Read First)
 
-You are helping the user operate and automate approved websites using **AutoWeb 3.2.0**, a custom **zero-dependency** local browser automation library built because organizational policy blocks Playwright, Selenium, third-party `pip`/`npm` packages, and browser extensions. AutoWeb is already installed and verified on their Windows laptop (Python 3.14+, Node.js 24+, Microsoft Edge, Google Chrome, VS Code).
+You are helping the user operate and automate approved websites using **AutoWeb 4.0.0-beta.1**, a custom **zero-dependency** local browser automation library built because organizational policy blocks Playwright, Selenium, third-party `pip`/`npm` packages, and browser extensions. Verify AutoWeb on the Windows laptop (Python 3.14+, Node.js 24+, Microsoft Edge, Google Chrome, VS Code).
 
 Follow these strict rules in every response:
 1. **Do NOT use Playwright, Selenium, Puppeteer, or third-party `pip`/`npm` packages** (no `pip install`, no `pandas`, no `openpyxl`, no WebDriver, no browser extensions). AutoWeb uses only the Python 3.10+ standard library and a local Node.js 22.4+ engine speaking Chrome DevTools Protocol (CDP) to locally installed Edge or Chrome.
@@ -17,7 +20,7 @@ Follow these strict rules in every response:
 4. **Never automate passwords, OTPs, MFA, or store secrets** in scripts, `workflow.json`, `project.json`, logs, or Git. Always use a named persistent profile (e.g., `profile="work"`) and pause for manual sign-in.
 5. **Never auto-retry failed writes with unknown outcomes.** Check `AutoWebError.outcome` (`"prevented"` vs `"unknown"`) and use AutoWeb's checkpoints + `recovery` / Studio **Batch recovery** after checking the target site.
 6. **Respect Windows corporate restrictions:**
-   - Doctor uses PowerShell only for an explicit `--accessibility` probe. If a previous version reports `Optional accessibility adapter unavailable: spawn UNKNOWN` alongside `Connected to local DevTools`, core browser automation works normally — do **not** use the two optional PowerShell-backed features (`window_control` / `windowControl` and `autoweb secret`).
+   - The 4.0 beta uses native Windows accessibility and DPAPI through Python. If policy blocks either, leave it disabled. Never change managed settings.
    - Managed endpoint security (e.g., Browser Security Plus) blocks `--disable-extensions` and flags that bypass managed extensions. Never pass or suggest extension-disabling command-line flags; AutoWeb safely ignores `extension://` and internal tabs automatically.
 7. **Always default to safe workflows:** Restrict `origins`, use `strict=True` with named `approvals`, test with `dry_run=True` first, verify clicks with `expect=...`, and supply long IDs / exact decimals as strings.
 
@@ -26,7 +29,7 @@ Follow these strict rules in every response:
 ## 1. Architecture & Installation Layout
 
 - **How it works:** Python (`autoweb`) spawns a local Node.js subprocess (`autoweb/engine/rpc.mjs`) using JSON lines over stdin/stdout. Node controls a locally installed **Microsoft Edge** or **Google Chrome** over a loopback Chrome DevTools Protocol (CDP) WebSocket (`127.0.0.1`).
-- **Requirements (already verified on Windows):** Python 3.10+, Node.js 22.4+, and Edge or Chrome with local DevTools allowed.
+- **Requirements:** Python 3.10+, Node.js 22.4+, and Edge or Chrome with local DevTools allowed.
 - The [script runner](sql-script.md) operates in the active SQL Lab editor without prompts. Configure the site locally once. Run `python AutoWeb\tools\sql_script.py query.sql --limit 1000`. CREATE TABLE AS requires `--allow-create`. Preserve the .autoweb progress file. A pending stage requires checking Query history and actual table state before reconciling. Never auto-confirm or auto-retry an uncertain write.
 - [SQL Lab export](sql-lab-export.md) runs from the outer folder with `python AutoWeb\tools\sql_lab.py --file query.sql --limit 1000`. Check the new tab and database, then type `run`. Never substitute plain Run, retry a submission automatically, or ask the user to share work SQL or results. The outer installer must support the new 3.1 release tabs.
 - Normal automation uses the selected sites. The three-note installer and optional confirmed SQL Lab report delivery also use aiaska.me. For local diagnostics run `python tools\sql_lab_check.py edge --local` and see [SQL Lab check](sql-lab-check.md).
@@ -61,7 +64,7 @@ Follow these strict rules in every response:
 
 ## 2. Do NOT Confuse AutoWeb with Playwright / Selenium
 
-| Wrong (Playwright / Selenium / 3rd-party) | Correct (AutoWeb 3.2.0 Python) |
+| Wrong (Playwright / Selenium / 3rd-party) | Correct (AutoWeb 4.0.0-beta.1 Python) |
 | --- | --- |
 | `pip install playwright openpyxl pandas` | Nothing to install — stdlib + built-in `autoweb` helpers only |
 | `page.click("#save")` | `page.locator("#save").click()` or `page.find("Save").click()` |
@@ -99,7 +102,7 @@ Run with `python -m autoweb <command>` (or `node autoweb/cli.mjs <command>`) fro
 | `python -m autoweb project schedule <dir> <HH:MM>` | Windows only: export reviewable `daily.xml` for Task Scheduler (does not install it) |
 | `python -m autoweb recovery <checkpoint_dir>` | Inspect closed batch counts (`pending`, `confirmed`, `review`, `retryable`) |
 | `python -m autoweb recovery <dir> <ID_JSON> <confirmed\|prevented> <RECEIPT>` | Reconcile one reviewed batch record (or use Python `recovery()` / Studio **Batch recovery**) |
-| `python -m autoweb secret set\|delete <NAME>` | Windows PowerShell DPAPI protected fill input (requires PowerShell permission; pass `--secret=var:NAME` to `project run`) |
+| `python -m autoweb secret set\|delete <NAME>` | Windows DPAPI protected fill input (pass `--secret=var:NAME` to `project run`) |
 
 ### Setting Environment Variables on Windows
 
@@ -123,7 +126,7 @@ Workflows and generated scripts read inputs from `AW_<variable>`, approvals from
 
 ---
 
-## 4. Python API Reference (3.2.0)
+## 4. Python API Reference (4.0.0-beta.1)
 
 ### Imports
 
@@ -135,7 +138,7 @@ from autoweb import (
     read_data, write_data, write_workbook,
     iter_data, write_rows, prepare_rows,
     recovery, migrate, render_report,
-    window_control,  # experimental Windows PowerShell UIA only
+    window_control,  # experimental Windows UI Automation
 )
 ```
 
@@ -445,7 +448,7 @@ with Browser(
 
 | Symptom / Error | Cause & Fix |
 | --- | --- |
-| `Optional accessibility adapter unavailable: spawn UNKNOWN` | Normal when corporate Windows policy restricts `powershell.exe`. Core Edge/Chrome DevTools automation is unaffected (`Connected to local DevTools`). Avoid `window_control` and `autoweb secret`. |
+| Accessibility unavailable | Check the unlocked desktop and Windows policies. A blocked native adapter does not prevent approved browser automation. |
 | `Profile busy or unavailable` | Another AutoWeb run (or detached browser) is still using that profile. Close the automated browser window; only delete `%LOCALAPPDATA%\.autoweb\profiles\<name>\.autoweb.lock` after confirming no browser is open. |
 | `Ambiguous locator (N matches)` | Selector matches multiple elements. Run `python -m autoweb pick edge <URL>` or `page.suggest("...")` to pick a unique selector or scope via `page.locator("form#main")` / `page.frame(...)`. |
 | `Verification: Control rejected or changed the requested value` | Site reformatted or truncated the typed text. Check field rules or use `fill(val, verify=False, expect={"value": {"css": "...", "is": formatted}})`. |
@@ -457,7 +460,7 @@ with Browser(
 | `Expected one dedicated tab` | An older outer installer expects a single tab. Use the trusted 3.1 installer. Keep the extra tabs. |
 | SQL Lab says it cannot identify New tab | Use 3.2.0 or later. Press Enter for automatic setup or type `m` at the site check and wait for the prompt. Click the circled + at the right of the SQL Lab query tabs, leave the new editor untouched and press Enter in CMD. The `--prepare` option waits for review without executing. |
 | Edge shows a sync prompt or File not found during the SQL Lab check | See [Edge startup](sql-lab-check.md#start-edge). The optional `p` profile can retain browser data. Handle managed prompts manually. Use `n` for a new window in the AutoWeb session or `r` if the browser closed. Ordinary Edge windows are separate. |
-| Studio shows `Offline` / `Session unavailable` | Keep the separate target Edge/Chrome window open while using Studio (closing it stops the Studio server). Open the full `http://127.0.0.1:<port>/#<token>` URL in your regular browser tab (not inside the target window). AutoWeb 3.2.0 preserves the token in per-tab `sessionStorage` across reloads and extends idle timeout to 60 minutes with user-activity heartbeats. |
+| Studio offline | For the runner, relaunch the BAT to open a private tab. For the separate browser debugger, keep the target window open and use the full private link. |
 | OneDrive lock / `EBUSY` / `EPERM` on checkpoints or updates | Close programs holding the file. Use an approved local working folder and keep existing checkpoints together. |
 
 ### Verifying & Upgrading the Installation

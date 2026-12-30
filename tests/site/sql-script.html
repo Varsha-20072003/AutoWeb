@@ -74,6 +74,7 @@ button.onclick=()=>{
     } else {
       results.innerHTML='<code></code><a href="/api/v1/sqllab/export/fresh/">Download to CSV</a>';
       $('code').textContent=job.selection;
+      if (mode==="each") $("a").href="/api/v1/sqllab/export/stage"+job.runs.length+"/";
     }
   },180);
 };

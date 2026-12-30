@@ -1,0 +1,99 @@
+# Using AutoWeb 4 beta
+
+## First five minutes
+
+1. Exit previous runners before updating. From the installed AutoWeb folder, open **tools → Start-AutoWeb.bat**. The Windows launcher detaches the runner. A second launch opens the same local Studio. The equivalent terminal command is `python -m autoweb start` in the inner folder.
+2. Click **Run sample**. After the run shows **done**, open **Details** and **Show folder**. Open report.xlsx. Data contains North with 36 and South with 12. The sample uses three invented records.
+3. Choose **New task**. Pick a template, record a task or start blank. Change the name and ID for a second copy. Relative files are resolved under the local workspace shown in Settings. Use Browse on Windows for other approved local paths.
+4. Expand each action. Drag or move actions, preview the step list, then save disabled or enabled. Preview checks the definition offline. It cannot test database permissions, UI availability, code safety or live effects.
+5. Use **Automations → Run** for a one-off job. Watched tasks scan for matching files. Review any request in **Approvals**. **History → Details** shows each completed step and output folder. Pause holds future jobs. **Stop all** interrupts the worker and pauses the queue. **Settings → Exit runner** stops monitoring. Closing Studio leaves monitoring active.
+
+A browser controls its own named profile. Finish approved sign-in yourself. The existing browser debugger is available with `python -m autoweb studio edge` and has a separate session lifetime. Use it for browser breakpoints, selector suggestions and batch recovery.
+
+## Daily SQL Lab
+
+Choose **Templates → Copilot SQL assistant**. Set the full SQL Lab page, Edge or Chrome and row limit. Leaving the page blank uses your saved SQL Lab configuration when the job is saved. Choose a dedicated inbox, for example the default Inbox under Settings. Save and enable. Write one UTF-8 file named demo.sql containing `SELECT 1 AS demo;`. Place it in that inbox and wait for **Approvals**. Check the entire file, site and destination. Start with **Approve once**. Check the CSV before using any work data.
+
+- SQL Lab uses one existing active editor. It appends a statement, selects exactly the appended range, checks Run selection and submits one stage at a time. It sets the requested LIMIT for each stage and restores it after the last. A result limit cannot constrain the cost or write volume of CREATE.
+- SELECT, WITH … SELECT and reviewed CREATE TABLE AS SELECT stages are supported. Enable CREATE only for approved writes. Select **Export each SELECT** for numbered CSVs. Otherwise only a final SELECT exports. Empty exports fail closed. A following data action uses the last exported table.
+- In a job SQL file, use `DATE '{{today}}'` or `DATE '{{yesterday}}'` for local calendar dates. Only these date substitutions are defined. Optional database, catalog and schema fields verify visible selections where the site exposes the matching controls. A mismatch stops the job. Leave them blank to use the current context and fully qualify table names.
+- Every different downloaded file requires a new review. For a recurring report use **Daily SQL report** with a fixed file, or an interval or weekday trigger. Check the job timeout for long scripts.
+- The stable query snapshot lives in Jobs. For a pending CREATE, check database history and the table. Use the matching snapshot and exact URL/browser with the [SQL reconciliation commands](sql-script.md). Resolving a queue entry alone does not clear a pending database stage.
+
+## Python and Copilot
+
+The Python assistant template watches *.py. AutoWeb checks the bytes, shows the source and requires an explicit decision. Approve once or trust that exact revision under this job. The interpreter runs in isolated mode with a reduced environment and the new output folder as its current directory. Standard output and errors stay there. The script still has your Windows permissions and can access network services. Never trust code you cannot review. Sidecar imports and interactive prompts are unsuitable for these jobs.
+
+**Handoff** creates Copilot.txt alongside the output. Check the files and attach them in the intended Microsoft 365 Copilot or VS Code chat only where permitted. The destination field is descriptive. A download gives no reliable information about the originating chat. VS Code uses manual handoff in this beta.
+
+**Deliver** is an advanced browser action for a tested web composer. It requires an exact HTTPS conversation URL, visible account identifier, unique account, file input, attachment, message, Send and receipt selectors, an explicit message and a list of allowed column names. Place it last, immediately after a CSV, TSV or JSONL export. Review the field values and authorization to share data before approving the job. The worker verifies an empty draft, the destination, column names, uploaded filename and fresh receipt count. Upload itself shares data. A column allowlist cannot classify sensitive values. A missing or ambiguous control stops execution. Never repeat a delivery without checking the destination. The generic adapter has not been validated against a live Copilot tenant.
+
+## Browser and desktop
+
+- Record opens a dedicated browser. Complete sign-in before pressing Start recording. Perform actions and choose Finish. Review skipped interactions and fill variables. Action cards support browser branches, row loops, named inputs and advanced workflow JSON. Use `row.id` for the current record in an each block. Supply `end` for every open block. Do not put passwords or keys in the editor.
+- Windows recording uses **List windows**, then an exact visible target. Hover over a control and press **Ctrl+Alt+F8** to mark it. Repeat for each desired action and finish capture. Named mode records Invoke targets. Uncheck it for window-relative clicks. The recorder never records text or global key sequences. Insert shortcuts, waits, fills and other actions explicitly. Add a focus action before replay if the target is in the background.
+- The desktop library supports launch, focus, wait, move, minimize, maximize, restore, close, named invoke and fill, click, double, drag, scroll, copy, paste and a small shortcut list. Use exact application paths, titles and control names or #automationId. Window-relative coordinates require matching width, height and DPI. Keep the target visible and unobstructed. Do not use coordinate actions near sensitive controls.
+- **Ctrl+Alt+F10** is the emergency stop on Windows. Check Settings for availability before running. If another application owns that shortcut, desktop tasks are blocked. A stop cannot undo work already submitted.
+
+## Operations and troubleshooting
+
+| Situation | What to do |
+| --- | --- |
+| No new task appears | Confirm the runner is active, the job enabled and the pattern correct. Files must stay unchanged between scans. Identical contents are processed once per watched job. |
+| Review file changed | Reject the stale review. Wait for the new file or start a new manual run. |
+| Uncertain | Inspect the application and any applicable SQL journal. Only then choose I verified the outcome. Queue a new attempt only when all effects are understood. |
+| Browser already running | Close the other AutoWeb session gracefully. Check the profile before retrying. |
+| Job waiting | Check pause state, desktop lock, time window, prerequisites, permissions and the review queue. |
+| Studio disconnected | Launch the BAT again to open a fresh private tab. Keep the link private. |
+| Need support | Settings exports status and capabilities without task definitions or input content. Review the diagnostic file before sharing. |
+
+Weekdays use local time. The optional days list uses Monday 0 through Sunday 6. Intervals start at registration. Catch-up coalesces missed times on wake. A startup trigger fires on runner startup. Optional Windows sign-in startup uses a current-user Run entry and needs local policy permission. AutoWeb cannot wake a powered-off computer. A locked desktop defers interactive work. A running interactive action interrupted by lock requires review.
+
+Settings shows the local data root. Job versions, run details, file paths, arguments and inputs are private. The default is %LOCALAPPDATA%\.autoweb\runner. Keep this outside shared folders. Processing holds snapshots, Output holds per-run files and Archive holds copies. Originals are untouched. Clean history removes old finished run details and staging copies. It preserves outputs, duplicate markers, archives, active holds, job definitions, grants and SQL journals. Monitor disk space. Use Options to revoke approvals and disable obsolete tasks.
+
+## Code and CLI
+
+Run from the installed folder with AutoWeb importable. Custom code belongs outside managed files.
+
+```python
+from autoweb import Job
+
+job = Job("Weekly totals")
+job.trigger("weekdays", time="09:00", days=[0])
+job.step("sample").step("group", key="region", column="amount")
+job.validate(required=["group", "total"]).export_excel("totals.xlsx")
+print(job.preview())
+job.save()
+print(job.run())  # Queues an extra manual run
+```
+
+```javascript
+import { queueJob } from './autoweb/index.mjs';
+console.log(await queueJob('weekly-totals'));
+```
+
+```cmd
+python -m autoweb doctor --json
+python -m autoweb describe --json
+python -m autoweb jobs list
+python -m autoweb jobs template first-report
+python -m autoweb jobs check weekly-totals
+python -m autoweb jobs run weekly-totals
+python -m autoweb jobs history
+python -m autoweb jobs export weekly-totals
+```
+
+Queue commands require an active runner to consume the queue. The CLI also supports import of a job JSON file as disabled, enable and disable by ID. Generated code queues an already registered job. Export JSON for portable definitions. The action catalogue is available through describe --json. Use stream for incremental CSV, TSV or JSONL validation and export. Sorting, comparison, joins, reports and basic XLSX tables materialize records in memory. Use the existing browser batch projects for per-row checkpoints.
+
+## Windows pilot checklist
+
+Run these from the inner installation folder with the runner stopped.
+
+```cmd
+python -m autoweb doctor edge --accessibility
+python -m autoweb doctor chrome
+python tools\validate.py edge chrome
+tools\Start-AutoWeb.bat
+```
+
+Check the sample workbook, second launch, tray actions, emergency hotkey, lock and wake, work profile sign-in, per-control capture on a disposable window, mixed display scaling, file dialogs and DPAPI. Use synthetic SELECT values for the SQL pilot. Test delivery only with approved synthetic data on a test account. Verify no managed browser block occurs. Measure idle CPU and RSS over 24 hours with normal schedules. Targets are under 1% idle CPU, under 100 MB idle runner RSS and three seconds for startup on a reference Windows machine. These are validation targets. Beta testing on Linux does not certify them.

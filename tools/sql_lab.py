@@ -128,6 +128,21 @@ def _run_export(job, output=None, checkpoint=None):
             _browser(job, checkpoint)
         if job["prepare"] or job.get("noExport"):
             return None
+        if job.get("each"):
+            pairs = [(Path(folder) / f"stage-{step['number']}.csv",
+                      target.with_name(f"{target.stem}-{step['number']}.csv"))
+                     for step in job["steps"] if step["kind"] == "select"]
+            for staged, final in pairs:
+                _check_csv(staged, limit)
+                if os.path.lexists(final):
+                    raise FileExistsError("A numbered report exists. Choose a new output name.")
+            for staged, final in pairs:
+                if os.name == "nt":
+                    staged.rename(final)
+                else:
+                    os.link(staged, final)
+                print("Saved", final)
+            return [final for _, final in pairs]
         staged = Path(folder) / "result.csv"
         count = _check_csv(staged, limit)
         # Publish only after validation. Never replace a concurrent output file.

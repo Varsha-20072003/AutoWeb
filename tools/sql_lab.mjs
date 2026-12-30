@@ -98,6 +98,14 @@ function editorSession(origin) {
       for (const el of document.querySelectorAll('a[href]')) oldExports.add(el.href);
       return true;
     }
+    if (op==='context') {
+      return Object.entries(value).every(([key,expected])=>{
+        if (!['database','catalog','schema'].includes(key)) return false;
+        const region=one(all(document,'[data-test="'+key+'-select"],[data-test="'+key+'"]'));
+        const field=region && one(all(region,'.ant-select-selection-item'));
+        return field && label(field)===expected;
+      });
+    }
     if (op==='new') {
       if (!v || v.panel!==before.panel || v.ace!==before.ace) return fail('tab');
       const add=addControl(v);
@@ -324,7 +332,9 @@ export async function runPage(page,job,ask,say=console.error,checkpoint) {
       await action('results');
       for (const step of job.steps) {
         const {number,kind}=step;
-        const exporting=step===job.steps.at(-1) && !job.noExport;
+        const exporting=kind==='select' && (job.each || step===job.steps.at(-1)) && !job.noExport;
+        if (job.context && Object.keys(job.context).length)
+          requireThat(await action('context',job.context),'Database, catalog or schema does not match the configured profile.');
         say('Stage '+number+' '+kind.toUpperCase()+' | LIMIT '+limit);
         await waitFor(()=>action('append',{sql:step.sql,limit,exporting}),6000,reasons.editor);
         try {
@@ -338,7 +348,7 @@ export async function runPage(page,job,ask,say=console.error,checkpoint) {
           if (kind==='create') await checkpoint(number,'done');
           attempted=false;
           if (exporting) {
-            await page.download(page.locator(result.selector),'result.csv',{timeout,expectedUrl:result.url});
+            await page.download(page.locator(result.selector),job.each ? 'stage-'+number+'.csv' : 'result.csv',{timeout,expectedUrl:result.url});
           }
           say('Stage '+number+' complete.');
           if (step===job.steps.at(-1)) await restoreLimit();

@@ -1,8 +1,19 @@
-# AutoWeb 3.2.0
+# AutoWeb 4.0.0-beta.1
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
 **Upgrading from 3.0.x** requires the new outer `setup.py` once. The 3.1 installer reads the new release tabs and retains access to older releases. See [distribution](docs/distribution.md).
+
+## New in the 4.0 beta
+
+Open **tools → Start-AutoWeb.bat** in the installation and choose **Run sample**. Or run `python -m autoweb start` from the installed folder. Start with [the walkthrough](docs/runner.md). The Windows pilot and live work integrations still need verification.
+
+- Schedule local jobs, process completed files, queue follow-up tasks and inspect receipts. Close the dashboard without stopping the runner.
+- Create a task with the wizard, 15 templates, browser recorder, Windows control capture or Python. Review executable files and external actions in Approvals.
+- Process CSV, TSV, JSON, JSONL, basic XLSX and SQLite data. Export one or all SQL SELECT results. The Copilot assistant templates prepare local handoffs.
+- Use [the AI-agent guide](docs/AGENTS.md) for the execution model, trust boundaries and release checklist. No added pip or npm packages.
+
+The beta keeps the 3.2 browser commands and the separate browser debugger. Before updating or rolling back, exit the runner from the tray or Studio Settings. Keep jobs and data outside the installation.
 
 ## SQL Lab export
 
@@ -88,7 +99,7 @@ python -m autoweb doctor edge
 
 The release installer prompts for the shared note password. It checks an embedded release digest before writing files. The **source** copy of setup.py requires a trusted digest supplied separately. See [Distribution](docs/distribution.md). If you already have a checkout, skip installation and run the final command in its root.
 
-Use `doctor chrome` for Google Chrome. Doctor opens a temporary headless profile and checks a fresh tab. Run `python -m autoweb doctor edge --visible` to test a visible window for three seconds. The optional Windows accessibility probe runs only when explicitly requested with `--accessibility` and requires permitted PowerShell access. A managed browser may allow the DevTools UI while blocking programmatic control. If blocked, stop and check with your administrator.
+Use `doctor chrome` for Google Chrome. Doctor opens a temporary headless profile and checks a fresh tab. Run `python -m autoweb doctor edge --visible` to test a visible window for three seconds. The optional Windows accessibility probe runs only when explicitly requested with `--accessibility` and uses native Windows UI Automation through Python. A managed browser may allow the DevTools UI while blocking programmatic control. If blocked, stop and check with your administrator.
 
 ## Try Studio
 
