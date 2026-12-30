@@ -1,5 +1,7 @@
 # Export a SQL Lab query to CSV
 
+For automatic SQL files, same-tab execution and resumable CREATE stages use the [script runner](sql-script.md).
+
 Use this tool only on an approved SQL Lab site and a read-only database account with export permission. The Python entry point uses the installed AutoWeb engine and browser. The export command never reads the notepads or uploads the report. The site itself can save queries and tab history, even during preparation.
 
 ## First use on Windows

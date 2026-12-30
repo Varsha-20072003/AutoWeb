@@ -1,0 +1,262 @@
+"""Run reviewed SQL Lab statements in order using one active editor."""
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+from urllib.parse import urlsplit
+
+if __package__:
+    from .sql_lab import LIMITS, _run_export
+else:
+    from sql_lab import LIMITS, _run_export
+
+
+CONFIG = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / ".autoweb" / "sql-lab.json"
+TOKEN = re.compile(r"""--[^\n]*|/\*.*?\*/|/\*|'(?:''|[^'])*'|"(?:""|[^"])*"|[A-Za-z_]\w*|\s+|.""", re.S)
+IDENT = re.compile(r'(?:[a-z_]\w*|"(?:[^"]|"")+")', re.I)
+FORBIDDEN = set("INSERT UPDATE DELETE CREATE DROP ALTER TRUNCATE MERGE UPSERT CALL EXEC EXECUTE INTO COPY GRANT REVOKE".split())
+
+
+def _kind(tokens, number):
+    def reject():
+        raise ValueError(f"Unsupported SQL at stage {number}. Use SELECT, WITH ... SELECT or CREATE TABLE ... AS SELECT.")
+    words = [t.upper() for t in tokens]
+    create = words[:2] == ["CREATE", "TABLE"]
+    pos = 0
+    if create:
+        pos = 2
+        if words[pos:pos+3] == ["IF", "NOT", "EXISTS"]:
+            pos += 3
+        for part in range(3):
+            if pos >= len(tokens) or not IDENT.fullmatch(tokens[pos]):
+                reject()
+            pos += 1
+            if words[pos:pos+1] != ["."]:
+                break
+            if part == 2:
+                reject()
+            pos += 1
+        if words[pos:pos+1] != ["AS"]:
+            reject()
+        pos += 1
+    body = words[pos:]
+    if not body or body[0] not in ("SELECT", "WITH") or FORBIDDEN.intersection(body):
+        reject()
+    depth = 0
+    select = False
+    for word in body:
+        if word == "(":
+            depth += 1
+        elif word == ")":
+            depth -= 1
+            if depth < 0:
+                reject()
+        elif word == "SELECT" and not depth:
+            select = True
+    if depth or not select:
+        reject()
+    return "create" if create else "select"
+
+
+def parse_script(text):
+    """Split Trino-style SQL outside literals, quoted names and comments."""
+    text = text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    if len(text.encode()) > 512 * 1024 or "\0" in text or any(tag in text for tag in ("{{", "{#", "{%")):
+        raise ValueError("Supply plain UTF-8 SQL up to 512 KiB without templates.")
+    steps, tokens = [], []
+    start = 0
+    for match in TOKEN.finditer(text + "\n;"):
+        token = match.group()
+        if token.isspace() or token.startswith("--"):
+            continue
+        if token.startswith("/*") and token.endswith("*/") and "/*" not in token[2:]:
+            continue
+        if token in ("'", '"', "\x60", "$") or token.startswith("/*") or "\\" in token:
+            raise ValueError(f"Check comments, quotes and escapes at stage {len(steps)+1}.")
+        if token != ";":
+            if not tokens:
+                start = match.start()
+            tokens.append(token)
+            continue
+        if tokens:
+            number = len(steps)+1
+            steps.append(dict(number=number, kind=_kind(tokens, number), sql=text[start:match.start()].strip()))
+            tokens = []
+    if not steps:
+        raise ValueError("No SQL statements found.")
+    return steps
+
+
+def site(value):
+    parsed = urlsplit(value)
+    if not ((parsed.scheme == "https" or (parsed.scheme == "http" and parsed.hostname == "127.0.0.1"))
+            and parsed.hostname and parsed.username is None and parsed.password is None
+            and not any(c in value for c in "\\?#") and not any(c.isspace() for c in value)
+            and re.search(r"/(?:sqllab|sql-lab)/?$", parsed.path, re.I)):
+        raise ValueError("Use a clean approved HTTPS SQL Lab page without credentials, parameters or fragments.")
+    return value.rstrip("/") + "/"
+
+
+def _save(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8")
+    try:
+        with stream:
+            json.dump(data, stream, sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(stream.name, path)
+    finally:
+        Path(stream.name).unlink(missing_ok=True)
+
+
+@contextmanager
+def _lock(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # OS locks disappear on exit. A pending database stage stays on disk.
+    with path.open("a+b") as stream:
+        stream.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise ValueError("This SQL script is already running or cannot be locked.") from exc
+        yield
+
+
+class Journal:
+    def __init__(self, path, steps, url, browser):
+        self.path = path
+        self.creates = [s["number"] for s in steps if s["kind"] == "create"]
+        signature = hashlib.sha256(json.dumps([url, browser, steps], sort_keys=True).encode()).hexdigest()
+        self.data = {"signature": signature, "completed": [], "pending": None}
+        if not path.exists():
+            return
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if (not isinstance(data, dict) or data.get("signature") != signature
+                or not isinstance(data.get("completed"), list) or "pending" not in data
+                or not all(type(i) is int and i in self.creates for i in data["completed"])
+                or (data["pending"] is not None and (type(data["pending"]) is not int
+                    or data["pending"] not in self.creates or data["pending"] in data["completed"]))):
+            raise ValueError("The script, site, browser or checkpoint changed. Review Query history before using another filename.")
+        self.data = data
+
+    def confirm(self, numbers, retry):
+        pending = self.data["pending"]
+        if retry is not None:
+            if type(retry) is not int or retry != pending or numbers:
+                raise ValueError("Only a pending CREATE can be released for retry.")
+        elif (not numbers or any(type(n) is not int or n not in self.creates for n in numbers)
+              or (pending and pending not in numbers)):
+            raise ValueError("Confirm only verified CREATE stage numbers, including any pending one.")
+        self.data["completed"] = sorted(set(self.data["completed"]).union(numbers))
+        self.data["pending"] = None
+        _save(self.path, self.data)
+
+    def require_ready(self):
+        pending = self.data["pending"]
+        if pending is not None:
+            raise ValueError(f"CREATE stage {pending} may have run. Check Query history and the table. "
+                             f"Use --completed {pending} if successful or --retry {pending} only if it did not create the table.")
+
+    def checkpoint(self, number, status):
+        if type(number) is not int or number not in self.creates or number in self.data["completed"]:
+            raise ValueError("Invalid or repeated CREATE stage.")
+        if status == "pending":
+            self.require_ready()
+            self.data["pending"] = number
+        elif status == "done" and self.data["pending"] == number:
+            self.data["completed"].append(number)
+            self.data["pending"] = None
+        else:
+            raise ValueError("Unexpected CREATE acknowledgement.")
+        _save(self.path, self.data)
+
+
+def run_script(path, limit=10, output=None, *, url=None, browser="edge", allow_create=False,
+               timeout=900, plan=False, completed=(), retry=None):
+    """Run ordered stages in the dedicated browser profile. Export only the final SELECT."""
+    path = Path(path).resolve()
+    steps = parse_script(path.read_text(encoding="utf-8-sig"))
+    creates = any(s["kind"] == "create" for s in steps)
+    if plan:
+        for step in steps:
+            print(f"Stage {step['number']}  {step['kind'].upper()}")
+        print("Final CSV" if steps[-1]["kind"] == "select" else "No final CSV")
+        return
+    if not url:
+        if not CONFIG.is_file():
+            raise ValueError("Set the approved SQL Lab page once with --configure or pass --url.")
+        url = json.loads(CONFIG.read_text(encoding="utf-8"))["url"]
+    url = site(url)
+    if browser not in ("edge", "chrome", "chromium") or type(limit) is not int or limit not in LIMITS:
+        raise ValueError("Choose an installed browser and an exact SQL Lab LIMIT preset.")
+    if type(timeout) is not int or not 1 <= timeout <= 3600:
+        raise ValueError("Use a per-stage timeout of 1 to 3600 seconds.")
+    no_export = steps[-1]["kind"] == "create"
+    if output and no_export:
+        raise ValueError("End the file with a SELECT to export a CSV.")
+    record = path.parent / ".autoweb" / (path.name + ".stages.json")
+    with _lock(record.with_suffix(".lock")):
+        journal = Journal(record, steps, url, browser)
+        if completed or retry is not None:
+            journal.confirm(completed, retry)
+            print("Updated local checkpoint only. No statements submitted.")
+            return
+        journal.require_ready()
+        todo = [s for s in steps if s["number"] not in journal.data["completed"]]
+        if any(s["kind"] == "create" for s in todo) and allow_create is not True:
+            raise ValueError("Review --plan and add --allow-create only for approved CREATE TABLE AS stages.")
+        if len(todo) != len(steps):
+            print("Skipping verified CREATE stages", *journal.data["completed"], flush=True)
+        if not todo:
+            print("All stages are complete.")
+            return
+        job = dict(steps=todo, limit=limit, url=url, browser=browser, reuse=True, yes=True,
+                   prepare=False, timeout=timeout*1000, noExport=no_export)
+        return _run_export(job, output, journal.checkpoint if creates else None)
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("file", nargs="?", type=Path)
+    cli.add_argument("--limit", type=int, choices=LIMITS, default=10)
+    cli.add_argument("--out", dest="output")
+    cli.add_argument("--browser", choices=("edge", "chrome", "chromium"), default="edge")
+    cli.add_argument("--timeout", type=int, default=900)
+    cli.add_argument("--url", help="Approved SQL Lab address for this invocation")
+    cli.add_argument("--allow-create", action="store_true", help="Permit reviewed CREATE TABLE AS stages")
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--configure", action="store_true", help="Save --url locally without running SQL")
+    mode.add_argument("--plan", action="store_true", help="List steps offline without submitting")
+    mode.add_argument("--completed", type=int, nargs="+", default=(), help="Record verified existing CREATE stages only")
+    mode.add_argument("--retry", type=int, help="Clear a pending stage after verifying it had no effect")
+    args = vars(cli.parse_args())
+    path = args.pop("file")
+    if args.pop("configure"):
+        if path:
+            cli.error("Configure the URL separately from running a file.")
+        _save(CONFIG, {"url": site(args["url"] or input("Approved SQL Lab URL: ").strip())})
+        print("Saved the SQL Lab address locally. No browser opened.")
+        return
+    if not path:
+        cli.error("Supply a .sql file.")
+    run_script(path, **args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, RuntimeError, KeyError, TypeError, EOFError) as exc:
+        sys.exit(f"AutoWeb: {exc}")
+    except KeyboardInterrupt:
+        sys.exit("Interrupted. Check Query history before resuming.")

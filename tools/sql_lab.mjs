@@ -23,7 +23,7 @@ function editorSession(origin) {
   const panelFor=tab=>tab && document.getElementById(tab.getAttribute('aria-controls'));
   const norm=s=>s.replace(/\r\n?/g,'\n');
   const fail=reason=>({fail:reason});
-  let before,current,sql,limit,submitted=false,link;
+  let before,current,sql,limit,submitted=false,link,stage;
   const oldExports=new Set();
   const exportsIn=root=>ctrl(root,'a[href],button').filter(el=>
     el.matches('[data-test=export-csv-button],[data-test=download-csv]') ||
@@ -83,7 +83,7 @@ function editorSession(origin) {
   return (op,value)=>{
     if (location.origin!==origin || !/\/(?:sqllab|sql-lab)\/?$/i.test(location.pathname) ||
         location.username || location.password || all(document,'input[type=password]').length) return fail('site');
-    if (all(document,'[role=dialog][aria-modal=true],.ant-modal-content').length)
+    if (op!=='restore' && all(document,'[role=dialog][aria-modal=true],.ant-modal-content').length)
       return fail('dialog');
     const v=view();
     if (op==='start') {
@@ -123,8 +123,52 @@ function editorSession(origin) {
       editor.setValue(sql,-1);
       return true;
     }
-    if (!current || norm(editor.getValue())!==sql) return fail('changed');
     const buttons=ctrl(panel,'button');
+    const stopping=()=>buttons.some(el=>/^stop(?: query)?$/i.test(label(el)));
+    const icon=kind=>v.selected?.querySelector('.anticon-'+kind+'-circle,[aria-label="'+kind+'-circle"]');
+    const errorCss='.ant-alert-error,[data-test=error-message],.alert-danger';
+    if (op==='results') {
+      const tab=one(ctrl(panel,'[role=tab]').filter(el=>/^results$/i.test(label(el))));
+      if (!enabled(tab) || stopping()) return fail('busy');
+      if (tab.getAttribute('aria-selected')!=='true') tab.click();
+      return true;
+    }
+    if (op==='append') {
+      const results=one(ctrl(panel,'[role=tab]').filter(el=>/^results$/i.test(label(el))));
+      if (!results || results.getAttribute('aria-selected')!=='true') return null;
+      if (!v.selected || stage || stopping() || !editor.session?.insert ||
+          !editor.selection?.setRange || !editor.getSelectionRange) return fail('busy');
+      if (!current) current={panel,ace,editor};
+      if (panel.id && v.selected.getAttribute('aria-controls') &&
+          panel.id!==v.selected.getAttribute('aria-controls')) return fail('tab');
+      // Keep pre-existing SQL in the editor. Only the appended range is selectable.
+      const original=norm(editor.getValue());
+      const previous=editor.getSelectionRange().clone();
+      const row=editor.session.getLength()-1;
+      const start={row,column:editor.session.getLine(row).length};
+      const suffix='\n\n'+value.sql;
+      const end=editor.session.insert(start,suffix);
+      const inserted=previous.clone();
+      inserted.setStart(start.row,start.column);
+      inserted.setEnd(end.row,end.column);
+      const range=inserted.clone();
+      range.setStart(row+2,0);
+      sql=value.sql;
+      limit=value.limit;
+      submitted=false;
+      link=null;
+      stage={original,expected:original+suffix,previous,inserted,range,exporting:value.exporting};
+      return true;
+    }
+    if (!current || norm(editor.getValue())!==(stage ? stage.expected : sql)) return fail('changed');
+    if (op==='restore') {
+      if (!stage) return fail('changed');
+      editor.session.remove(stage.inserted);
+      editor.selection.setRange(stage.previous);
+      const restored=norm(editor.getValue())===stage.original;
+      stage=null;
+      return restored || fail('changed');
+    }
     const readLimit=el=>{
       const number=el.querySelector('.limitDropdown');
       return number ? numeric(label(number)) : numeric(label(el)).match(/^limit:?(\d+)$/i)?.[1];
@@ -151,17 +195,24 @@ function editorSession(origin) {
     if (op==='select') {
       if (!correct) return fail('limit');
       editor.focus();
-      editor.selectAll();
+      if (stage) editor.selection.setRange(stage.range);
+      else editor.selectAll();
       return true;
     }
     if (op==='ready' || op==='run') {
       if (!correct) return fail('limit');
-      if (submitted || exportsIn(panel).length) return fail('stale');
+      if (submitted || (!stage && exportsIn(panel).length)) return fail('stale');
       if (norm(editor.getSelectedText())!==sql) return fail('selection');
       const run=one(buttons.filter(el=>/^run (?:selection|selected(?: query| text| sql)?)$/i.test(label(el))));
       if (!enabled(run)) return null;
       if (op==='run') {
         // Check and dispatch together. Never fall back to plain Run.
+        if (stage) {
+          stage.success=icon('check');
+          stage.failed=icon('close');
+          stage.errors=new Set(all(panel,errorCss));
+          for (const el of exportsIn(panel)) if (el.href) oldExports.add(el.href);
+        }
         submitted=true;
         run.click();
       }
@@ -169,24 +220,37 @@ function editorSession(origin) {
     }
     if (op==='result') {
       if (!submitted) return fail('stale');
+      // React may recycle the same status icon for running and success.
+      if (stage && !icon('check')) stage.success=null;
+      if (stage && !icon('close')) stage.failed=null;
+      if (stopping()) return null;
+      const failed=icon('close');
+      if (stage && failed && stage.failed!==failed) return fail('query');
       const results=one(ctrl(panel,'[role=tab]').filter(el=>/^results$/i.test(label(el))));
       const area=panelFor(results);
       if (!area || !panel.contains(area) || !visible(area) || results.getAttribute('aria-selected')!=='true') return null;
-      if (all(area,'.ant-alert-error,[data-test=error-message],.alert-danger').length) return fail('query');
-      if (all(area,'.ant-alert-warning,.ant-alert-info,[role=alert]').some(el=>
-        /no (?:rows|data|results)|returned (?:no|zero|0) rows|query was stopped/i.test(label(el)))) return fail('empty');
-      if (buttons.some(el=>/^stop(?: query)?$/i.test(label(el))) ||
-          all(area,'[aria-busy=true],.ant-spin-spinning,[role=progressbar]').length) return null;
+      if (all(area,'[aria-busy=true],.ant-spin-spinning,[role=progressbar]').length) return null;
+      const errors=all(area,errorCss);
+      if (errors.some(el=>!stage?.errors.has(el))) return fail('query');
+      if (errors.length) return null;
+      const success=icon('check');
+      const confirmed=stage && success && stage.success!==success;
+      const empty=all(area,'.ant-alert-warning,.ant-alert-info,[role=alert]').some(el=>
+        /no (?:rows|data|results)|returned (?:no|zero|0) rows|query was stopped/i.test(label(el)));
+      if (empty && (!stage || confirmed)) return stage && !stage.exporting ? true : fail('empty');
       const links=exportsIn(area);
-      if (!links.length) return null;
+      if (!links.length) return confirmed && !stage.exporting ? true : null;
       const el=one(links);
-      if (!enabled(el) || !el.matches('a[href]') || oldExports.has(el.href)) return fail('stale');
+      if (!enabled(el) || !el.matches('a[href]')) return fail('stale');
+      if (oldExports.has(el.href)) return stage ? null : fail('stale');
       const url=new URL(el.href);
       if (url.origin!==origin || url.username || url.password ||
           !/\/(?:sqllab\/export|superset\/csv)\/[\w.-]+\/?$/.test(url.pathname) ||
           url.search || url.hash) return fail('export');
       const echoes=all(area,'pre code,code').filter(el=>!el.closest('table,[role=grid],[role=row]'));
       if (echoes.length && !echoes.some(el=>norm(el.textContent).trim()===sql)) return fail('mismatch');
+      if (stage && !confirmed && !echoes.length) return null;
+      if (stage && !stage.exporting) return true;
       if (link && link!==el.href) return fail('stale');
       link=el.href;
       return {url:link,selector:'#'+CSS.escape(area.id)+' a[href="'+CSS.escape(el.getAttribute('href'))+'"]'};
@@ -196,6 +260,7 @@ function editorSession(origin) {
 }
 
 const reasons={
+  busy:'The editor is busy or has no verified active query tab.',
   dialog:'A site dialog is open. Review it in SQL Lab before trying again.',
   site:'The SQL Lab site or login changed.', new:'Could not isolate the SQL Lab + button. Try interactive mode and choose m.',
   tab:'The active SQL Lab query tab changed.', editor:'The Ace editor is unavailable.',
@@ -220,7 +285,7 @@ async function waitFor(test,ms,reason,optional=false) {
   throw new Stop(reason);
 }
 
-export async function runPage(page,job,ask,say=console.error) {
+export async function runPage(page,job,ask,say=console.error,checkpoint) {
   const {sql,limit,timeout}=job;
   const origin=labOrigin(await page.url());
   requireThat(origin && (!job.origin || origin===job.origin) &&
@@ -245,9 +310,44 @@ export async function runPage(page,job,ask,say=console.error) {
     await waitFor(()=>action('choose'),6000,reasons.limit);
     await waitFor(()=>action('verified'),6000,reasons.limit);
   };
+  const restoreLimit=async()=>{
+    try {
+      if (!await action('verified')) await setLimit();
+    } catch {
+      say('Could not restore the post-run LIMIT. Every new run sets it again.');
+    }
+  };
   let attempted=false;
   try {
     await waitFor(()=>action('start'),10000,'No single visible SQL Lab editor panel. Finish loading the editor.');
+    if (job.steps) {
+      await action('results');
+      for (const step of job.steps) {
+        const {number,kind}=step;
+        const exporting=step===job.steps.at(-1) && !job.noExport;
+        say('Stage '+number+' '+kind.toUpperCase()+' | LIMIT '+limit);
+        await waitFor(()=>action('append',{sql:step.sql,limit,exporting}),6000,reasons.editor);
+        try {
+          await setLimit();
+          await action('select');
+          await waitFor(()=>action('ready'),6000,reasons.selection);
+          if (kind==='create') await checkpoint(number,'pending');
+          attempted=true;
+          requireThat(await action('run'),reasons.selection);
+          const result=await waitFor(()=>action('result'),timeout,'No fresh success signal. Check Query history.');
+          if (kind==='create') await checkpoint(number,'done');
+          attempted=false;
+          if (exporting) {
+            await page.download(page.locator(result.selector),'result.csv',{timeout,expectedUrl:result.url});
+          }
+          say('Stage '+number+' complete.');
+          if (step===job.steps.at(-1)) await restoreLimit();
+        } finally {
+          await action('restore');
+        }
+      }
+      return;
+    }
     // During layout the inline and overflow add buttons can both be visible.
     // 'new' returns false only before dispatch. A click is never retried.
     const clicked=!job.manual && await waitFor(()=>action('new'),2500,reasons.new,!job.yes);
@@ -278,11 +378,7 @@ export async function runPage(page,job,ask,say=console.error) {
     say('Submitted once. Waiting for a new Download to CSV link in Results.');
     const file=await waitFor(()=>action('result'),timeout,'No verified CSV appeared. Check Results, empty rows and export permission.');
     await page.download(page.locator(file.selector),'result.csv',{timeout,expectedUrl:file.url});
-    try {
-      if (!await action('verified')) await setLimit();
-    } catch {
-      say('CSV received. Could not restore the post-run LIMIT. Every new run sets it again.');
-    }
+    await restoreLimit();
   } catch (error) {
     if (attempted) say('Check SQL Lab history before retrying. AutoWeb will not resubmit.');
     throw error;
@@ -294,10 +390,20 @@ export async function runPage(page,job,ask,say=console.error) {
 async function choosePage(app,job,ask,say) {
   const origin=job.url && labOrigin(job.url);
   if (job.url) {
-    const page=await app.newPage();
-    await page.send('Network.disable');
+    let page;
+    if (job.steps) {
+      const matches=await app.pages({urlFilter:address=>labOrigin(address)===origin &&
+        new URL(address).pathname.replace(/\/$/,'')===new URL(job.url).pathname.replace(/\/$/,'')});
+      requireThat(matches.length<=1,'Keep only one matching SQL Lab browser page in this AutoWeb profile.');
+      page=matches[0];
+    }
+    if (!page) {
+      const blanks=job.steps ? await app.pages({urlFilter:address=>address==='about:blank'}) : [];
+      page=blanks[0] || await app.newPage();
+      await page.send('Network.disable');
+      await page.goto(job.url);
+    } else await page.send('Network.disable');
     await page.activate();
-    await page.goto(job.url);
     if (job.yes) {
       await waitFor(()=>snapshot(page,origin),20000,'Sign in and open SQL Lab interactively first.');
       await waitFor(()=>page.evaluate(()=>!!document.querySelector('.ace_editor')),20000,'No editor. Check sign-in.');
@@ -330,7 +436,7 @@ async function choosePage(app,job,ask,say) {
   throw new Stop('Browser closed.');
 }
 
-async function execute(job,ask,say) {
+async function execute(job,ask,say,checkpoint) {
   if (job.url) {
     const url=labOrigin(job.url) && new URL(job.url);
     requireThat(url && !url.search && !url.hash && !job.url.includes('\\'),
@@ -342,10 +448,10 @@ async function execute(job,ask,say) {
     let app,started=false;
     try {
       app=await Browser.launch({browser:job.browser,profile:job.reuse?'sql-lab':null,headless:false,
-        timeout:20000,launchTimeout:120000,downloadDir:job.prepare?undefined:job.folder});
+        timeout:20000,launchTimeout:120000,downloadDir:job.prepare || job.noExport ? undefined : job.folder});
       const {page,origin,manual}=await choosePage(app,job,ask,say);
       started=true;
-      await runPage(page,{...job,origin,manual},ask,say);
+      await runPage(page,{...job,origin,manual},ask,say,checkpoint);
       if (job.prepare && !job.yes && !app.signal.aborted)
         await ask('Review the selection and LIMIT in the browser. Enter to close without submitting.');
       return;
@@ -376,7 +482,10 @@ async function main() {
     await execute(await read(),prompt=>{
       console.log(JSON.stringify({ask:prompt}));
       return read();
-    },console.error);
+    },console.error,async (stage,status)=>{
+      console.log(JSON.stringify({stage,status}));
+      requireThat(await read()==='ok','Unable to record CREATE progress.');
+    });
   } finally { reader.close(); }
 }
 

@@ -67,7 +67,7 @@ def _check_csv(path, limit):
         raise ValueError("The downloaded file is not a valid UTF-8 CSV.") from None
 
 
-def _browser(job):
+def _browser(job, checkpoint=None):
     node = shutil.which("node")
     if not node:
         raise RuntimeError("Node.js 22.4+ is required on PATH.")
@@ -79,7 +79,12 @@ def _browser(job):
             proc.stdin.flush()
             for line in proc.stdout:
                 message = json.loads(line)
-                if "ask" in message:
+                if "stage" in message and checkpoint is not None:
+                    # A database write cannot start until its local receipt is durable.
+                    checkpoint(message["stage"], message["status"])
+                    proc.stdin.write('"ok"\n')
+                    proc.stdin.flush()
+                elif "ask" in message:
                     try:
                         answer = input(message["ask"] + " ").strip().lower()
                     except EOFError:
@@ -104,15 +109,24 @@ def export_csv(sql, limit=10, output=None, *, url=None, browser="edge", reuse=Fa
         raise ValueError("Use True or False for yes, reuse and prepare.")
     if browser not in ("edge", "chrome", "chromium") or (yes and not url):
         raise ValueError("Choose an installed browser. Automatic mode requires a trusted SQL Lab URL.")
+    return _run_export(dict(sql=sql, limit=limit, url=url, browser=browser, reuse=reuse, yes=yes,
+                            prepare=prepare, timeout=timeout * 1000), output)
+
+
+def _run_export(job, output=None, checkpoint=None):
+    limit = job["limit"]
     target = Path(output or datetime.now().strftime("sql_lab_%Y%m%d_%H%M%S_%f.csv")).absolute()
     if target.suffix.lower() != ".csv" or not target.parent.is_dir() or ":" in target.name:
         raise ValueError("Choose a .csv file in an existing approved folder.")
     if os.path.lexists(target):
         raise FileExistsError("Output already exists. Choose another CSV name.")
     with tempfile.TemporaryDirectory(prefix=".autoweb-", dir=target.parent) as folder:
-        _browser(dict(sql=sql, limit=limit, url=url, browser=browser, reuse=reuse, yes=yes,
-                      prepare=prepare, timeout=timeout * 1000, folder=folder))
-        if prepare:
+        job["folder"] = folder
+        if checkpoint is None:
+            _browser(job)
+        else:
+            _browser(job, checkpoint)
+        if job["prepare"] or job.get("noExport"):
             return None
         staged = Path(folder) / "result.csv"
         count = _check_csv(staged, limit)

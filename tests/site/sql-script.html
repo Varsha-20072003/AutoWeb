@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>.ace_editor {width:500px;height:100px}</style>
+<div role="tablist">
+  <div role="tab" aria-controls="script" aria-selected="true">Work<i class="anticon-check-circle"></i></div>
+  <button class="ant-tabs-nav-add" onclick="job.adds++">+</button>
+</div>
+<div id="script" role="tabpanel">
+  <div class="ace_editor">Original</div>
+  <button id="run">Run</button>
+  <button id="limit">LIMIT:<span class="limitDropdown">10</span></button>
+  <div role="tablist"><div role="tab" aria-selected="true" aria-controls="results">Results</div></div>
+  <div role="tabpanel" id="results"><a href="/api/v1/sqllab/export/old/">Download to CSV</a></div>
+</div>
+<script>
+const mode=new URLSearchParams(location.search).get('mode');
+const $=css=>document.querySelector(css);
+const job=window.job={adds:0,runs:[],changes:[],sql:"SELECT old;\n-- original"};
+const button=$('#run');
+class Range {
+  clone(){return Object.assign(new Range(),this)}
+  setStart(row,column){this.start={row,column}}
+  setEnd(row,column){this.end={row,column}}
+}
+function pos({row,column}) {
+  return job.sql.split('\n').slice(0,row).reduce((n,line)=>n+line.length+1,0)+column;
+}
+const editor={
+  selection:{setRange(r){
+    job.selection=r.start?job.sql.slice(pos(r.start),pos(r.end)):'';
+    button.textContent=job.selection?'Run selection':'Run';
+  }},
+  getSelectionRange:()=>new Range(),getValue:()=>job.sql,getSelectedText:()=>job.selection,focus(){},
+  session:{
+    getLength:()=>job.sql.split('\n').length,getLine:i=>job.sql.split('\n')[i],
+    insert(start,text){
+      const i=pos(start);
+      job.sql=job.sql.slice(0,i)+text+job.sql.slice(i);
+      return {row:this.getLength()-1,column:job.sql.split('\n').at(-1).length};
+    },
+    remove(r){job.sql=job.sql.slice(0,pos(r.start))+job.sql.slice(pos(r.end))}
+  }
+};
+$('.ace_editor').env={editor};
+$('#limit').onclick=()=>{
+  const menu=document.createElement('ul');
+  menu.setAttribute('role','menu');
+  for(const n of [10,1000]){
+    const item=document.createElement('li');
+    item.setAttribute('role','menuitem');
+    item.textContent=n;
+    item.onclick=()=>{job.changes.push(n);$('.limitDropdown').textContent=n;menu.remove()};
+    menu.append(item);
+  }
+  document.body.append(menu);
+};
+button.onclick=()=>{
+  job.runs.push({sql:job.selection,limit:$('.limitDropdown').textContent});
+  if (mode==='stale') return;
+  button.textContent='Stop';
+  $('i').className='running';
+  const results=$('#results');
+  results.replaceChildren();
+  setTimeout(()=>{
+    $('.limitDropdown').textContent='10';
+    button.textContent='Run selection';
+    if(mode==='failed'){
+      $('i').className='anticon-close-circle';
+      return;
+    }
+    $('i').className='anticon-check-circle';
+    if (job.selection.startsWith('CREATE')){
+      results.innerHTML='<div class="ant-alert-warning">The query returned no data</div>';
+    } else {
+      results.innerHTML='<code></code><a href="/api/v1/sqllab/export/fresh/">Download to CSV</a>';
+      $('code').textContent=job.selection;
+    }
+  },180);
+};
+</script>

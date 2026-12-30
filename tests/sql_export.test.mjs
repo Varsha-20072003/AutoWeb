@@ -11,7 +11,7 @@ import { runPage } from '../tools/sql_lab.mjs';
 const browser=process.env.AUTOWEB_BROWSER ?? (process.platform==='win32'?'edge':'chromium');
 const sql="WITH c AS (SELECT 'A; B' AS item)\nSELECT item FROM c";
 
-async function fixture(t) {
+async function fixture(t,site='sqllab.html') {
   const dir=mkdtempSync(join(tmpdir(),'aw export '));
   const requests=[];
   const server=createServer((req,res)=>{
@@ -21,7 +21,7 @@ async function fixture(t) {
       res.end('item\r\nA; B\r\n');
     } else {
       res.writeHead(200,{'Content-Type':'text/html'});
-      res.end(readFileSync(new URL('site/sqllab.html',import.meta.url)));
+      res.end(readFileSync(new URL('site/'+site,import.meta.url)));
     }
   }).listen(0,'127.0.0.1');
   await once(server,'listening');
@@ -33,9 +33,9 @@ async function fixture(t) {
   });
   const page=await app.newPage();
   const job={limit:1000,timeout:3500,sql,yes:true,url:'http://127.0.0.1:'+server.address().port+'/sqllab/'};
-  const run=async (mode,extra={},confirm=assert.fail)=>{
+  const run=async (mode,extra={},confirm=assert.fail,save=assert.fail)=>{
     await page.goto(job.url+'?mode='+mode);
-    return runPage(page,{...job,...extra},confirm,()=>{});
+    return runPage(page,{...job,...extra},confirm,()=>{},save);
   };
   const status=async()=>(await page.send('Runtime.evaluate',{returnByValue:true,
     expression:"({job:window.job,original:document.querySelector('#original .ace_editor').textContent})"})).result.value;
@@ -149,4 +149,37 @@ test('SQL Lab manual mode rejects a previously listed tab even if its panel just
   assert.equal(job.sql,'SELECT ...');
   assert.equal(job.runs,0);
   assert.deepEqual(requests,[]);
+});
+
+const steps=['CREATE TABLE demo.a AS SELECT 1','CREATE TABLE demo.b AS SELECT 2',sql]
+  .map((sql,index)=>({sql,number:index+1,kind:index<2?'create':'select'}));
+
+test('SQL script keeps one populated tab, checks fresh stage success and exports only the last SELECT',async t=>{
+  const {run,requests,target,page}=await fixture(t,'sql-script.html');
+  const stages=[];
+  await run('success',{steps},assert.fail,(...args)=>stages.push(args));
+  const job=(await page.send('Runtime.evaluate',{expression:'window.job',returnByValue:true})).result.value;
+  assert.equal(job.adds,0);
+  assert.equal(job.sql,'SELECT old;\n-- original');
+  assert.deepEqual(job.runs,steps.map(s=>({sql:s.sql,limit:'1000'})));
+  assert.deepEqual(job.changes,[1000,1000,1000,1000]);
+  assert.deepEqual(stages,[[1,'pending'],[1,'done'],[2,'pending'],[2,'done']]);
+  assert.deepEqual(requests,['/api/v1/sqllab/export/fresh/']);
+  assert.ok(existsSync(target));
+});
+
+test('SQL script waits for a durable checkpoint, refuses stale results and stops on a failed stage',async t=>{
+  const {page,run,requests}=await fixture(t,'sql-script.html');
+  for (const [mode,reason] of [['disk',/blocked/],['stale',/fresh success/],['failed',/query error/]]) {
+    const events=[];
+    await assert.rejects(run(mode,{steps,timeout:1200},assert.fail,(...args)=>{
+      events.push(args);
+      if (mode==='disk') throw Error('blocked');
+    }),reason);
+    const job=(await page.send('Runtime.evaluate',{expression:'window.job',returnByValue:true})).result.value;
+    assert.equal(job.runs.length,mode==='disk'?0:1);
+    assert.equal(job.sql,'SELECT old;\n-- original');
+    assert.deepEqual(events,[[1,'pending']]);
+    assert.deepEqual(requests,[]);
+  }
 });

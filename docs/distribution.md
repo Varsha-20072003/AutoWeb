@@ -2,7 +2,9 @@
 
 Use an independently trusted copy of dist/setup.py. Each generated installer pins exactly one SHA-256 digest. Review the installer before running it. It connects only to the aiaska.me API, rejects redirects, uses normal HTTPS certificate verification and prompts for a password using getpass. Use a strong unique shared password for the three release notes. Never put credentials in arguments, code or Git.
 
-## Updating to 3.1
+## Updating to 3.1 or 3.2
+
+If you already have the outer 3.1 installer, keep it. Version 3.2 uses the same release tabs.
 
 Replace the **outer** `setup.py` with the reviewed 3.1 copy. Leave the inner installation alone. The old default tabs have little space left. The new installer looks up the single text tab named **AutoWeb Releases 3.1** in each of the three notes. It still reads the original Main tab for older digests. It does not fetch private tab contents.
 
