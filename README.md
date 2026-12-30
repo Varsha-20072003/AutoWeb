@@ -1,10 +1,12 @@
-# AutoWeb 3.1.0
+# AutoWeb 3.1.1
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
 **Upgrading from 3.0.x** requires the new outer `setup.py` once. The 3.1 installer reads the new release tabs and retains access to older releases. See [distribution](docs/distribution.md).
 
 ## SQL Lab export
+
+Version 3.1.1 ignores close buttons marked as tabs and handles crowded SQL Lab query strips. If the new tab control is ambiguous, the interactive runner waits for you to click the circled **+** inside SQL Lab. The existing 3.1 installer works for this update.
 
 Run one approved SELECT in a new query tab and save the fresh result as a local CSV. From the outer folder try `python AutoWeb\tools\sql_lab.py --sql "SELECT 1 AS demo" --limit 10`. Use `--file query.sql` for work queries. Review the [SQL Lab export guide](docs/sql-lab-export.md) for Edge sign-in, row limits, safety checks and repeat runs.
 

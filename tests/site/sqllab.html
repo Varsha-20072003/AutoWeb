@@ -18,7 +18,38 @@ window.job=job;
 const presets=[10,100,1000,10000,100000,1000000,2000000];
 const number=n=>n.toLocaleString('en-US').replace(/,/g,' ');
 const $=css=>document.querySelector(css);
-$('.ant-tabs-nav-add').onclick=()=>{
+const add=$('.ant-tabs-nav-add');
+if (mode==='ant5') {
+  // A crowded query strip exposes an overflow button. Close buttons also have
+  // role=tab without aria-controls. Neither represents a query editor.
+  document.body.className='ant-tabs SqlEditorTabs';
+  const strip=$('#editors');
+  strip.className='ant-tabs-nav';
+  const tab=strip.querySelector('[role=tab]');
+  tab.className='ant-tabs-tab-btn';
+  const wrap=document.createElement('div');
+  wrap.className='ant-tabs-tab ant-tabs-tab-active';
+  strip.prepend(wrap);
+  wrap.append(tab);
+  wrap.insertAdjacentHTML('beforeend','<button role="tab" class="ant-tabs-tab-remove">x</button>');
+  const duplicate=add.cloneNode(true);
+  duplicate.style.visibility='hidden';
+  strip.appendChild(duplicate);
+  const overflow=document.createElement('div');
+  overflow.className='ant-tabs-nav-operations';
+  strip.appendChild(overflow);
+  overflow.append(add);
+  add.innerHTML='<i role="button" class="anticon-plus-circle" aria-label="New tab"></i>+';
+  $('#original').insertAdjacentHTML('beforeend','<div role="tablist"><button aria-label="New tab">+</button></div>');
+  document.body.insertAdjacentHTML('afterbegin','<button aria-label="New tab">+ Settings</button>');
+}
+if (mode==='ambiguous') add.after(add.cloneNode(true));
+if (mode==='unlinked') $('#editors [role=tab]').removeAttribute('aria-controls');
+if (mode==='old-tab') {
+  $('#editors').insertAdjacentHTML('beforeend','<div role="tab" aria-selected="false" aria-controls="fresh">Existing blank tab</div>');
+}
+add.onclick=()=>{
+  job.adds=(job.adds || 0)+1;
   $('#original').hidden=true;
   $('#editors [role=tab]').setAttribute('aria-selected','false');
   $('#editors').insertAdjacentHTML('afterbegin','<div aria-selected="true" role="tab" aria-controls="fresh">New editor</div>');
@@ -27,6 +58,14 @@ $('.ant-tabs-nav-add').onclick=()=>{
     '<span class="limitDropdown">10</span></button><div role="tablist">'+
     '<div role="tab" aria-selected="true" aria-controls="results">Results</div></div>'+
     '<div role="tabpanel" id="results"></div></div>';
+  if (mode==='ant5') {
+    const tab=$('#editors [aria-selected=true]');
+    const wrapper=document.createElement('div');
+    wrapper.className='ant-tabs-tab ant-tabs-tab-active';
+    tab.replaceWith(wrapper);
+    wrapper.appendChild(tab);
+    wrapper.insertAdjacentHTML('beforeend','<button role="tab" class="ant-tabs-tab-remove">x</button>');
+  }
   const initial=mode==='occupied'?'SELECT secret':'SELECT ...';
   const run=$('#run');
   const editor=$('#editor');

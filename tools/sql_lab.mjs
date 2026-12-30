@@ -23,52 +23,107 @@ function editorSession(origin) {
   const panelFor=tab=>tab && document.getElementById(tab.getAttribute('aria-controls'));
   const norm=s=>s.replace(/\r\n?/g,'\n');
   const fail=reason=>({fail:reason});
-  let tabs,oldIds,activeId,sql,limit,submitted=false,link;
+  let before,current,sql,limit,submitted=false,link;
   const oldExports=new Set();
   const exportsIn=root=>ctrl(root,'a[href],button').filter(el=>
     el.matches('[data-test=export-csv-button],[data-test=download-csv]') ||
     /^(?:download (?:to |as )?csv|export (?:to |as )?csv|csv)$/i.test(label(el)));
   const numeric=s=>s.replace(/[,\s]/g,'');
+  // SQL Lab nests Results and Query history tabs inside the query panel.
+  // Start from the visible Ace editor and follow only its own navigation bar.
+  const panelSelector='[role=tabpanel],.ant-tabs-tabpane';
+  // Ant Design 5 also labels the close (x) buttons role=tab. They have no
+  // panel and must never count as selected queries or candidate add buttons.
+  const tabSelector='[role=tab]:not(.ant-tabs-tab-remove),.ant-tabs-tab-btn';
+  const groupSelector='.ant-tabs,.SqlEditorTabs,[data-test=sql-editor-tabs]';
+  const fields=tab=>[tab.id,tab.getAttribute('aria-controls'),tab.closest('[data-node-key]')?.dataset.nodeKey];
+  function view() {
+    const ace=one(all(document,'.ace_editor:not(.ace_autocomplete)'));
+    const panel=ace?.closest(panelSelector);
+    if (!panel || panel.getAttribute('aria-hidden')==='true') return null;
+    const group=panel.closest(groupSelector);
+    const bars=all(group || document,'[role=tablist],.ant-tabs-nav').filter(bar=>
+      !panel.contains(bar) && (!group || bar.closest(groupSelector)===group));
+    const related=bars.filter(bar=>[...bar.querySelectorAll(tabSelector)].some(tab=>
+      (panel.id && tab.getAttribute('aria-controls')===panel.id) ||
+      (tab.id && panel.getAttribute('aria-labelledby')===tab.id)));
+    const bar=one(related) || one(bars);
+    const entries=bar ? [...bar.querySelectorAll(tabSelector)] : [];
+    const selected=one(entries.filter(tab=>tab.getAttribute('aria-selected')==='true')) ||
+      one(entries.filter(tab=>tab.matches('.ant-tabs-tab-active .ant-tabs-tab-btn') &&
+        tab.getAttribute('aria-selected')!=='false'));
+    return {ace,panel,group,bar,entries,selected};
+  }
+  function addControl(view) {
+    const {bar,group}=view;
+    if (!bar) return null;
+    const buttons=ctrl(group || bar,'button,[role=button]').filter(el=>
+      (bar.contains(el) || (group && el.closest(groupSelector)===group &&
+       el.closest('.ant-tabs-extra-content') && !el.closest(panelSelector))) &&
+      !el.closest('[aria-hidden=true],.ant-tabs-nav-operations-hidden,.ant-tabs-tab-remove'));
+    const candidates=buttons.filter(el=>el.matches(
+      '.ant-tabs-nav-add,.ant-tabs-tab-add,[data-test=add-tab],[data-test=add-query-tab]') ||
+      el.querySelector('[data-test=add-tab-icon],.anticon-plus,.anticon-plus-circle') ||
+      /^new (?:query|tab)$/i.test(el.getAttribute('aria-label') || label(el)));
+    // Some versions put role=button on the icon inside the actual button.
+    return one([...new Set(candidates.map(el=>el.closest('button') || el))]);
+  }
+  function isFresh(v) {
+    if (v.ace===before.ace || before.panels.has(v.panel) || (v.panel.id && before.ids.has(v.panel.id)))
+      return false;
+    if (before.bar && v.bar && v.bar!==before.bar && before.bar.isConnected) return false;
+    if (!v.selected || before.entries.includes(v.selected)) return false;
+    const controls=v.selected.getAttribute('aria-controls');
+    if (controls && controls!==v.panel.id) return false;
+    if (fields(v.selected).some((id,i)=>id && before.keys[i].has(id))) return false;
+    // A new selected query header or a new panel linked to that header is
+    // required. Never populate an old query on a mere selection change.
+    return v.entries.length>before.entries.length || (v.panel.id && controls===v.panel.id);
+  }
   return (op,value)=>{
     if (location.origin!==origin || !/\/(?:sqllab|sql-lab)\/?$/i.test(location.pathname) ||
         location.username || location.password || all(document,'input[type=password]').length) return fail('site');
     if (all(document,'[role=dialog][aria-modal=true],.ant-modal-content').length)
       return fail('dialog');
-    if (op==='new') {
-      const add=one(ctrl(document,'button,[role=button]').filter(el=>
-        el.matches('.ant-tabs-nav-add,.ant-tabs-tab-add,[data-test=add-tab],[data-test=add-query-tab]') ||
-        /^new (?:query|tab)$/i.test(el.getAttribute('aria-label') || label(el))));
-      if (!enabled(add)) return fail('new');
-      tabs=add.closest('[role=tablist],.ant-tabs-nav,.ant-tabs');
-      if (!tabs) return fail('new');
-      const entries=[...tabs.querySelectorAll('[role=tab]')];
-      oldIds=entries.map(el=>el.getAttribute('aria-controls'));
-      if (!entries.length || oldIds.some(id=>!id) ||
-          !one(entries.filter(el=>el.getAttribute('aria-selected')==='true'))) return fail('new');
+    const v=view();
+    if (op==='start') {
+      if (!v) return null;
+      before={...v,panels:new Set(document.querySelectorAll(panelSelector)),ids:new Set(),
+        keys:[0,1,2].map(i=>new Set(v.entries.map(tab=>fields(tab)[i])))};
+      for (const panel of before.panels) if (panel.id) before.ids.add(panel.id);
+      for (const tab of document.querySelectorAll(tabSelector)) {
+        const id=tab.getAttribute('aria-controls');
+        if (id) before.ids.add(id);
+      }
       for (const el of document.querySelectorAll('a[href]')) oldExports.add(el.href);
+      return true;
+    }
+    if (op==='new') {
+      if (!v || v.panel!==before.panel || v.ace!==before.ace) return fail('tab');
+      const add=addControl(v);
+      if (!enabled(add)) return false;
       add.click();
       return true;
     }
-    if (!tabs?.isConnected) return fail('tab');
-    const active=one(all(tabs,'[role=tab][aria-selected=true]'));
-    const panel=panelFor(active);
-    if (!panel || !visible(panel) || oldIds.includes(panel.id)) return activeId ? fail('tab') : null;
-    if (activeId && activeId!==panel.id) return fail('tab');
-    const ace=one(all(panel,'.ace_editor:not(.ace_autocomplete)'));
-    const editor=ace?.env?.editor;
-    if (!editor || editor.getReadOnly?.()) return activeId ? fail('editor') : null;
-    if (op==='fresh') {
-      const current=norm(editor.getValue()).trim();
-      if (current && !/^(?:-- Note: Unless you save your query,[^\n]*\n\s*)?SELECT \.\.\.$/i.test(current))
+    if (!v) return current ? fail('tab') : null;
+    const {panel,ace}=v;
+    const editor=ace.env?.editor;
+    if (current && (current.panel!==panel || current.ace!==ace || current.editor!==editor)) return fail('tab');
+    if (!editor || editor.getReadOnly?.()) return current ? fail('editor') : null;
+    if (op==='fresh') return !!isFresh(v);
+    if (op==='place') {
+      if (!isFresh(v)) return fail('tab');
+      const contents=norm(editor.getValue()).trim();
+      if (contents && !/^(?:-- Note: Unless you save your query,[^\n]*\n\s*)?SELECT \.\.\.$/i.test(contents))
         return fail('occupied');
       if (exportsIn(panel).length) return fail('stale');
-      activeId=panel.id;
+      current={panel,ace,editor};
       sql=value.sql;
       limit=value.limit;
       editor.setValue(sql,-1);
       return true;
     }
-    if (!activeId || norm(editor.getValue())!==sql) return fail('changed');
+    if (!current || norm(editor.getValue())!==sql) return fail('changed');
     const buttons=ctrl(panel,'button');
     const readLimit=el=>{
       const number=el.querySelector('.limitDropdown');
@@ -142,7 +197,7 @@ function editorSession(origin) {
 
 const reasons={
   dialog:'A site dialog is open. Review it in SQL Lab before trying again.',
-  site:'The SQL Lab site or login changed.', new:'Could not identify one New tab button and query tab list.',
+  site:'The SQL Lab site or login changed.', new:'Could not isolate the SQL Lab + button. Try interactive mode and choose m.',
   tab:'The active SQL Lab query tab changed.', editor:'The Ace editor is unavailable.',
   occupied:'The new query tab contains unexpected text. Left it unchanged.',
   changed:'The editor no longer contains exactly the supplied SQL.',
@@ -154,13 +209,14 @@ const reasons={
   export:'Could not verify the SQL Lab CSV link on this site.'
 };
 
-async function waitFor(test,ms,reason) {
+async function waitFor(test,ms,reason,optional=false) {
   const end=Date.now()+ms;
   do {
     const value=await test();
     if (value) return value;
     await delay(ms>30000 ? 350 : 100);
   } while (Date.now()<end);
+  if (optional) return false;
   throw new Stop(reason);
 }
 
@@ -191,8 +247,24 @@ export async function runPage(page,job,ask,say=console.error) {
   };
   let attempted=false;
   try {
-    await action('new');
-    await waitFor(()=>action('fresh',{sql,limit}),20000,'No fresh editable SQL Lab tab appeared. Check Ace and New tab.');
+    await waitFor(()=>action('start'),10000,'No single visible SQL Lab editor panel. Finish loading the editor.');
+    const clicked=!job.manual && await action('new');
+    if (!clicked && job.yes) throw new Stop(reasons.new);
+    const fresh=()=>action('fresh');
+    const missing='Could not verify a new SQL Lab editor. Existing tabs were left unchanged.';
+    let ready=false;
+    if (clicked) {
+      say('Requested a new SQL Lab query tab. Waiting for its editor.');
+      ready=await waitFor(fresh,job.yes?20000:8000,missing,!job.yes);
+    }
+    if (!clicked && !job.manual) say('No unique New tab button. The browser will stay open for manual setup.');
+    while (!ready) {
+      const answer=await ask('If needed, click the circled + at the right of the SQL Lab query tabs. Leave the new editor untouched. Enter to check, q to quit.');
+      if (answer!=='') throw new Stop('Cancelled before Run.');
+      ready=await waitFor(fresh,3000,missing,true);
+      if (!ready) say(missing);
+    }
+    requireThat(await action('place',{sql,limit}),reasons.tab);
     await setLimit();
     await action('select');
     await waitFor(()=>action('ready'),6000,reasons.selection);
@@ -249,10 +321,10 @@ async function choosePage(app,job,ask,say) {
         'No ready SQL Lab page. Finish login and open the approved SQL Lab page in this browser.');
       continue;
     }
-    if (await ask('Check '+found.origin+' in the browser. Enter to place SQL in a NEW query tab, q to cancel.')!=='')
-      throw new Stop('Cancelled.');
+    const choice=await ask('Check '+found.origin+'. Enter for a new SQL Lab query tab, m to open it yourself, q to cancel.');
+    if (choice!=='' && choice!=='m') throw new Stop('Cancelled.');
     requireThat(labOrigin(await found.page.url())===found.origin,reasons.site);
-    return {page:found.page,origin:found.origin};
+    return {page:found.page,origin:found.origin,manual:choice==='m'};
   }
   throw new Stop('Browser closed.');
 }
@@ -270,10 +342,18 @@ async function execute(job,ask,say) {
     try {
       app=await Browser.launch({browser:job.browser,profile:job.reuse?'sql-lab':null,headless:false,
         timeout:20000,launchTimeout:120000,downloadDir:job.prepare?undefined:job.folder});
-      const {page,origin}=await choosePage(app,job,ask,say);
+      const {page,origin,manual}=await choosePage(app,job,ask,say);
       started=true;
-      return await runPage(page,{...job,origin},ask,say);
+      await runPage(page,{...job,origin,manual},ask,say);
+      if (job.prepare && !job.yes && !app.signal.aborted)
+        await ask('Review the selection and LIMIT in the browser. Enter to close without submitting.');
+      return;
     } catch (error) {
+      if (started && !job.yes && !app.signal.aborted && !error.message.startsWith('Cancelled')) {
+        say(error instanceof Stop ? error.message : 'Unable to complete the browser action.');
+        await ask('Review the browser before closing. Do not click Run. Enter to close.');
+        throw new Stop('Check stopped.');
+      }
       if (started || job.yes || (app && !app.signal.aborted)) throw error;
       say('Browser closed or unavailable. Stop if blocked by your organization. Check other open AutoWeb sessions.');
     } finally {

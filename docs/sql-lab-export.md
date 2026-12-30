@@ -8,7 +8,7 @@ If upgrading from 3.0.x, replace the **outer** `setup.py` with the trusted 3.1 i
 
 Use a temporary profile by default. Append `--reuse` to a command only when permitted to retain sign-in and browser data. For Edge this is the same dedicated profile as `p` in the [diagnostic](sql-lab-check.md).
 
-Try preparation without submitting a query. This creates an internal query tab and changes LIMIT. The browser closes when finished.
+Try preparation without submitting a query. This creates an internal query tab and changes LIMIT. In interactive mode, the browser stays open for review until you press Enter in CMD.
 
 ```cmd
 python AutoWeb\tools\sql_lab.py --sql "SELECT 1 AS demo" --limit 10 --prepare
@@ -22,9 +22,15 @@ python AutoWeb\tools\sql_lab.py --sql "SELECT 1 AS demo" --limit 10
 
 1. Open your approved SQL Lab page in the browser started by AutoWeb. Sign in manually. Check the active database, catalog and schema before continuing. A new SQL Lab tab normally inherits this context. The tool does not select a database for you.
 2. If necessary, handle any Edge prompt according to your organization's policy. Use Ctrl+L on an extension error page. At the find prompt, `n` opens a new window in that same session. If the browser closes, press Enter and use `r` when offered. Stop if blocked by IT.
-3. Keep one SQL Lab page in that session. Press Enter in CMD and verify the site before allowing SQL placement. AutoWeb opens a **new query editor**. Never paste work SQL into the terminal or the notepad.
+3. Keep one SQL Lab page in that session. Press Enter in CMD, verify the site and press Enter again for a **new query editor**. To open it yourself, type `m` at the site check and press Enter. Wait for the prompt before using the circled **+** at the far right of the SQL Lab query tabs, beside the three dots. Leave the new editor active and untouched, then press Enter in CMD. Never paste work SQL into the terminal or the notepad.
 4. Review the new tab, database, SQL selection and LIMIT. Type `run` in CMD to submit once. Enter cancels. Leave the tab and browser alone until the command finishes. AutoWeb closes its own browser. Existing SQL Lab query text is left alone.
 5. Check the printed CSV path, header, row count and value. For this example expect column `demo` and one data row containing `1`. By default the CSV is timestamped in the current directory. Use `--out` for a specific **new** CSV path in an existing approved folder.
+
+### If New tab failed in 3.1.0
+
+The 3.1.0 error about identifying a New tab button and query tab list occurred before placing SQL or clicking Run. Upgrade with the existing 3.1 installer. Version 3.1.1 ignores close buttons identified as tabs and distinguishes the query tab strip from Results. If it cannot locate a unique control, interactive mode offers manual setup in the same browser. Use the circled **+** inside SQL Lab only when a new query editor has not opened. The browser tab button and the site menu near Settings serve other purposes.
+
+If you switch to an existing tab, AutoWeb will ask you to try again. Use a new tab or enter `q` to quit. A newly detected tab with unexpected content is left alone. Preparation and error prompts let you review the window before closing. Automatic mode still stops without prompting if it cannot verify a new editor.
 
 ## Daily work
 

@@ -92,3 +92,57 @@ test('SQL Lab never retries Run or saves stale, mismatched, failed or unexpected
   }
   assert.deepEqual(requests,['/api/v1/sqllab/export/other/']);
 });
+
+test('SQL Lab distinguishes Ant 5 query headers from close buttons and Settings controls',async t=>{
+  const {run,status,requests}=await fixture(t);
+  await run('ant5');
+  const {job,original}=await status();
+  assert.equal(job.adds,1);
+  assert.equal(job.sent,sql);
+  assert.equal(job.runs,1);
+  assert.equal(original,'existing SQL');
+  assert.deepEqual(requests,['/api/v1/sqllab/export/fresh/']);
+});
+
+test('SQL Lab can prepare through missing old references and manual plus fallback',async t=>{
+  const {page,run,status,requests}=await fixture(t);
+  await run('unlinked',{prepare:true});
+  assert.equal((await status()).job.adds,1);
+  for (const mode of ['ambiguous','success']) {
+    let prompts=0;
+    await run(mode,{manual:mode==='success',yes:false,prepare:true},async text=>{
+      assert.match(text,/circled \+/);
+      assert.equal(++prompts,1);
+      assert.equal((await status()).job.adds,undefined);
+      await page.evaluate(()=>document.querySelector('#editors .ant-tabs-nav-add').click());
+      return '';
+    });
+    const {job,original}=await status();
+    assert.equal(prompts,1);
+    assert.equal(original,'existing SQL');
+    assert.equal(job.adds,1);
+    assert.equal(job.selected,sql);
+    assert.equal(job.runs,0);
+  }
+  await assert.rejects(run('ambiguous'),/interactive mode/);
+  assert.equal((await status()).job.adds,undefined);
+  assert.deepEqual(requests,[]);
+});
+
+test('SQL Lab manual mode rejects a previously listed tab even if its panel just appeared',async t=>{
+  const {page,run,status,requests}=await fixture(t);
+  let prompts=0;
+  await assert.rejects(run('old-tab',{manual:true,yes:false,prepare:true},async text=>{
+    assert.match(text,/circled \+/);
+    if (++prompts===1) {
+      await page.evaluate(()=>document.querySelector('#editors .ant-tabs-nav-add').click());
+      return '';
+    }
+    return 'q';
+  }),/Cancelled/);
+  const {job}=await status();
+  assert.equal(prompts,2);
+  assert.equal(job.sql,'SELECT ...');
+  assert.equal(job.runs,0);
+  assert.deepEqual(requests,[]);
+});
