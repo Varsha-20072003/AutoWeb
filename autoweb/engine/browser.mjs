@@ -168,7 +168,8 @@ export class Browser {
     const initialize = (method, params) => {
       const remaining = until - Date.now();
       check(remaining > 0, 'Launch', 'DevTools connected but browser setup exceeded the launch timeout');
-      return this.transport.send(method, params, undefined, Math.min(remaining,15000));
+      // A native first-run dialog can block browser setup until the user responds.
+      return this.transport.send(method, params, undefined, remaining);
     };
     await initialize('Browser.getVersion');
     const downloadPath = this.policy.downloadDir;
@@ -219,16 +220,19 @@ export class Browser {
     return page;
   }
 
-  async pages() {
+  async pages({urlFilter}={}) {
     // Enumerate only on request. Managed startup tabs can still be changing their URL.
     this.check();
+    check(urlFilter===undefined || typeof urlFilter==='function','Options','Expected a URL filter function');
     const { targetInfos } = await this.transport.send('Target.getTargets');
     const targets=targetInfos.filter(t=>{
       if (t.type!=='page' || this.#closing.has(t.targetId)) return false;
-      if (t.url==='about:blank') return true;
-      if (!/^https?:\/\//i.test(t.url)) return false;
-      try { this.policy.verify(t.url); return true; }
-      catch { return false; }
+      if (t.url!=='about:blank') {
+        if (!/^https?:\/\//i.test(t.url)) return false;
+        try { this.policy.verify(t.url); }
+        catch { return false; }
+      }
+      return !urlFilter || urlFilter(t.url)===true;
     });
     const pages=await Promise.all(targets.map(async t=>{
       try {return await this.#attach(t);}

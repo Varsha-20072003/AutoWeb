@@ -1,4 +1,4 @@
-"""Inspect SQL Lab controls in a temporary browser and optionally share a fixed-format summary."""
+"""Inspect SQL Lab controls in an AutoWeb browser and optionally share a fixed-format summary."""
 import argparse
 import getpass
 import json

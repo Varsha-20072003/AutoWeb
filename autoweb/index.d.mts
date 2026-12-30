@@ -34,7 +34,7 @@ export class Browser {
   static launch(options?: Options): Promise<Browser>;
   readonly signal: AbortSignal;
   readonly preview: LogEntry[];
-  pages(): Promise<Page[]>;
+  pages(options?: {urlFilter?: (url:string)=>boolean}): Promise<Page[]>;
   newPage(options?: {newWindow?: boolean}): Promise<Page>;
   run<T,R>(items: T[], task: (page: Page, item: T, index: number, signal: AbortSignal) => Promise<R>,
     options?: JobOptions): Promise<Outcome<R>[]>;
