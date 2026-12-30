@@ -17,7 +17,8 @@ function node(tag, text) {
 
 async function request(path, body) {
   const response = await fetch(path, {
-    signal:path==='/state' ? AbortSignal.timeout(5000) : undefined,
+    signal:path==='/state' ? AbortSignal.timeout(5000) :
+      path==='/workflow' || body?.command==='edit' ? AbortSignal.timeout(15000) : undefined,
     headers:{...(path==='/state' && disconnectedAt===null ? {'X-AutoWeb-Revision':String(revision)}:{}),Authorization:'Bearer '+token, 'Content-Type':'application/json'},
     method:body ? 'POST':'GET', body:body && JSON.stringify(body)
   });
@@ -25,7 +26,9 @@ async function request(path, body) {
     let payload = {};
     try { payload = await response.json(); } catch {}
     const {error} = payload;
-    const err = Error(error==='Workflow'?'Check required fields and the order of branches.':(error || 'Session unavailable'));
+    const err = Error(error==='Workflow' ? 'Check required fields and the order of branches.' :
+      error==='StaleEdit' ? 'The session changed. Cancel and reopen Build to review the latest workflow.' :
+      error || 'Session unavailable');
     err.status = response.status;
     throw err;
   }
@@ -41,7 +44,10 @@ window.addEventListener('pointerdown', heartbeat, {passive:true});
 window.addEventListener('keydown', heartbeat, {passive:true});
 
 async function send(command, options = {}) {
-  if (disconnectedAt!==null && !['stop','pause'].includes(command)) {
+  // Only the local editor can submit a revision-checked draft during a poll
+  // failure. It never executes a step, and a missing reply is never retried.
+  const editing=command==='edit' && Number.isInteger(options.revision);
+  if (disconnectedAt!==null && !editing && !['stop','pause'].includes(command)) {
     get('notice').textContent = 'Wait for Studio to reconnect and check the current step.';
     return false;
   }
@@ -50,6 +56,7 @@ async function send(command, options = {}) {
   catch (error) {
     if (error.status===403) return expired();
     get('notice').textContent = error.status ? error.message :
+      editing ? 'Could not confirm the edit. Check the current steps before applying changes again.' :
       'Command response lost. Check the target and current step before continuing.';
   }
 }
@@ -114,7 +121,7 @@ function render(state) {
   get('progress').textContent = index+' / '+steps.length;
   get('meter').max = steps.length;
   get('meter').value = index;
-  get('run').disabled = get('step').disabled = !active || !!state.skipped;
+  get('run').disabled = get('step').disabled = !active || !!state.skipped || disconnectedAt!==null;
   get('review').hidden = !state.skipped;
   get('omitted').textContent = state.skipped+' interactions omitted. Check the recorded steps before replay.';
   get('repair').hidden = !steps[index]?.css || !index || !(status==='paused' || state.canRetry);
@@ -169,6 +176,7 @@ function render(state) {
   }));
 }
 function offline(message) {
+  get('builder').close();
   get('status').dataset.state = 'offline';
   get('status').textContent = 'Offline';
   document.querySelector('img').removeAttribute('src');
@@ -187,8 +195,8 @@ async function refresh() {
   try {
     const state = await request('/state');
     if (['stopped','offline'].includes(status.dataset.state)) return;
-    render(state);
     disconnectedAt = null;
+    render(state);
     if (status.dataset.state!=='stopped') setTimeout(refresh,document.hidden?2000:350);
   } catch (error) {
     if (['stopped','offline'].includes(status.dataset.state)) return;

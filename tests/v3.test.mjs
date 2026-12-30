@@ -288,6 +288,29 @@ test('v3 local workflows',async t=>{
   });
 });
 
+async function applyDraft(ui,session) {
+  await ui.locator('#apply').click();
+  // Allow the local command to complete, but surface a rejected edit immediately.
+  let state;
+  const read=async()=>state=await ui.evaluate(()=>{
+    const dialog=document.getElementById('builder');
+    return {edit:dialog.dataset.edit,open:dialog.open,status:document.getElementById('status').dataset.state,
+      draft:document.querySelectorAll('#draft .item').length,rows:document.querySelectorAll('#steps > .row').length,
+      hint:dialog.dataset.edit==='error' ? document.getElementById('hint').textContent : undefined};
+  });
+  try {
+    await ui.until(async()=>{
+      const {edit,open}=await read();
+      return !open || edit==='error';
+    },18000);
+    assert.equal(state.edit,'applied');
+    assert.equal(state.open,false);
+    assert.equal(state.rows,session.steps.length);
+  } catch (cause) {
+    throw new Error('Studio Apply failed. Server steps '+session.steps.length+', UI '+JSON.stringify(state),{cause});
+  }
+}
+
 test('Studio builder and recovery use the live local UI',async t=>{
   const {server,url}=await fixture();
   t.after(()=>server.close());
@@ -314,9 +337,12 @@ test('Studio builder and recovery use the live local UI',async t=>{
     await ui.send('Emulation.setDeviceMetricsOverride',{width:1360,height:960,deviceScaleFactor:1,mobile:false});
     await ui.screenshot('builder.png');
   }
-  await click('#apply');
-  await ui.waitFor('#steps > div:nth-child(3)');
+  await applyDraft(ui,app.session);
+  assert.equal(app.session.steps.length,3);
+  assert.equal((await ui.locator('#steps > div:nth-child(3) strong').text()).toLowerCase(),'wait');
+  assert.equal(await ui.locator('#steps > div:nth-child(2) code').text(),'#go');
   assert.equal(app.session.steps[1].css,'#go');
+  assert.equal(app.session.steps[1].as,'label');
   await click('#reviewBatch');
   await ui.waitUntil({text:'review 1'});
   await ui.locator('#rowId').fill('A');
@@ -329,4 +355,57 @@ test('Studio builder and recovery use the live local UI',async t=>{
   await ui.waitFor('#status[data-state=complete]');
   assert.equal(app.session.steps[1].length,4);
   if (process.env.AW_VIEW) await ui.screenshot('studio.png');
+});
+
+test('Studio builder commits visible fields and handles a failed poll without replaying an edit',async t=>{
+  const app=await studio({options:{}},{...template,steps:[{action:'wait',css:'body'}]});
+  t.after(()=>app.server.close());
+  const controller=await Browser.launch({browser,profile:null,headless:true});
+  t.after(()=>controller.close());
+  const ui=await controller.newPage();
+  const [handle]=app.server.listeners('request');
+  let interrupt=false, commands=0;
+  app.server.removeListener('request',handle);
+  app.server.on('request',(req,res)=>{
+    if (interrupt && req.url==='/state') {
+      res.writeHead(503);
+      return res.end();
+    }
+    if (req.url==='/command') commands++;
+    return handle(req,res);
+  });
+  await ui.goto(app.url);
+  const click=css=>ui.locator(css).click();
+  await click('#build:enabled');
+  await ui.locator('#action').select('text');
+  await click('#add');
+  await click('#apply');
+  await ui.waitFor('#builder[open][data-edit=error]');
+  assert.match(await ui.locator('#hint').text(),/CSS selector for step 2/);
+  assert.equal(commands,0);
+  // Simulate completed field values with no input or change event.
+  await ui.evaluate(()=>{
+    document.querySelector('#prop-css').value='#go';
+    document.querySelector('#prop-as').value='label';
+  });
+  await click('#up');
+  assert.equal(await ui.locator('#prop-css').value(),'#go');
+  await ui.evaluate(()=>{document.querySelector('#prop-as').value='caption';});
+  interrupt=true;
+  await ui.waitUntil({text:'Reconnecting'});
+  await applyDraft(ui,app.session);
+  interrupt=false;
+  await ui.waitUntil({enabled:'#run'});
+  assert.equal(app.session.steps[1].css,'#go');
+  assert.equal(app.session.steps[1].as,'caption');
+  assert.equal(app.session.steps[2].action,'wait');
+  assert.equal(commands,1);
+  await click('#build');
+  await ui.waitFor('#builder[open]');
+  await app.session.command({command:'break',index:1});
+  await click('#apply');
+  await ui.waitFor('#builder[open][data-edit=error]');
+  assert.match(await ui.locator('#hint').text(),/session changed/);
+  assert.ok(app.session.breakpoints.has(1));
+  assert.equal(commands,2);
 });

@@ -1,4 +1,5 @@
 """Fresh Python installation and realistic spreadsheet fixtures."""
+import io
 import os
 from pathlib import Path
 import shutil
@@ -10,6 +11,37 @@ from unittest.mock import patch
 import zipfile
 
 from autoweb import AsyncBrowser, AutoWebError, Browser, read_data, write_data
+from tools import validate
+
+
+class ValidationTests(unittest.TestCase):
+    def run_checks(self, *codes):
+        results = [subprocess.CompletedProcess([], code) for code in codes]
+        with patch.object(sys, "argv", ["validate.py", "edge", "--serial"]), \
+             patch.object(subprocess, "run", side_effect=results) as run, \
+             patch.object(sys, "stdout", io.StringIO()), patch.object(sys, "stderr", io.StringIO()) as err:
+            status = validate.main()
+            return status, [call.args[0] for call in run.call_args_list], err.getvalue()
+
+    def test_node_failure_keeps_python_results_and_nonzero_exit(self):
+        status, commands, error = self.run_checks(0, 1, 0)
+        self.assertEqual(status, 1)
+        self.assertIn("--test-concurrency=1", commands[1])
+        self.assertEqual(commands[2][:3], [sys.executable, "-m", "unittest"])
+        self.assertIn("edge Node tests (exit 1)", error)
+        self.assertNotIn("Traceback", error)
+
+    def test_doctor_failure_stops_before_more_launches(self):
+        status, commands, error = self.run_checks(1)
+        self.assertEqual(status, 1)
+        self.assertEqual(len(commands), 1)
+        self.assertIn("edge doctor", error)
+
+    def test_validation_reports_both_failures(self):
+        status, _, error = self.run_checks(0, 1, 2)
+        self.assertEqual(status, 1)
+        self.assertIn("edge Node tests", error)
+        self.assertIn("edge Python tests", error)
 
 
 class InstallTests(unittest.TestCase):

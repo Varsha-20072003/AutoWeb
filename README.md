@@ -1,4 +1,4 @@
-# AutoWeb 3.0.6
+# AutoWeb 3.0.7
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
@@ -136,5 +136,7 @@ python tools/validate.py edge chrome
 ```
 
 Use `python tools/validate.py edge --serial` to run one Node test file at a time on a busy laptop. Use `python tools/validate.py chromium` on Linux or pass one installed browser name. Run `node tools/benchmark.mjs` to measure your machine.
+
+To recheck only the [Studio builder on Windows](docs/v3.md#windows-checks-for-307), run `node --test --test-name-pattern="Studio builder" tests\v3.test.mjs` from the installed folder. The full validator reports Node and Python failures together after the browser check passes.
 
 The original in-page demo is retained in tests/site as a regression fixture. It is independent of the automation engine.

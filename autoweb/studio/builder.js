@@ -36,13 +36,34 @@ const notes={if:'Use a selector for existence, or a variable and a comparison va
   emit:'Map output columns to variables. Emitted data may be stored in a project.'};
 const branches={if:['else','end'],each:['end'],try:['catch','end']};
 const actions=Object.keys(fields).filter(a=>!['else','catch','end'].includes(a));
-for (const a of actions) get('action').append(node('option',a));
-let draft=[], selected=0, dragged=-1, startUrl;
-const invalid=new Set();
+for (const a of actions) {
+  const option=node('option',a);
+  option.value=a;
+  get('action').append(option);
+}
+let draft=[], selected=0, dragged=-1, startUrl, draftRevision;
+const builder=get('builder'), hint=get('hint'), help=hint.textContent;
+const readers=[];
 const fresh=action=>({action,id:'s_'+crypto.randomUUID().replaceAll('-','')});
+
+function editStatus(state,message) {
+  builder.dataset.edit=state;
+  hint.textContent=message;
+}
+// A value can change without an input event. Read our own fields before the
+// editor replaces them, and leave invalid JSON in place for correction.
+function commitFields() {
+  for (const read of readers) read();
+  const bad=get('fields').querySelector(':invalid');
+  if (!bad) return true;
+  editStatus('error','Correct the invalid field in step '+(selected+1)+' before continuing.');
+  bad.reportValidity();
+  return false;
+}
 
 function move(from,to) {
   if (from<0 || from>=draft.length || to<0 || to>=draft.length || from===to) return;
+  if (!commitFields()) return;
   draft.splice(to,0,draft.splice(from,1)[0]);
   selected=to;
   editor();
@@ -58,7 +79,7 @@ function showList() {
     row.append(node('span','⠿  '+(i+1)),node('strong','　'.repeat(Math.min(depth,4))+s.action),
       node('code',s.css || s.variable || s.tab || s.as || ''));
     if (branches[s.action] || ['else','catch'].includes(s.action)) depth++;
-    row.onclick=()=>{selected=i;editor();};
+    row.onclick=()=>{if (commitFields()) {selected=i;editor();}};
     row.ondragstart=e=>{dragged=i;e.dataTransfer.setData('text/plain',String(i));};
     row.ondragend=()=>{dragged=-1;};
     row.ondragover=e=>{e.preventDefault();row.classList.add('over');};
@@ -69,6 +90,8 @@ function showList() {
 }
 
 function editor() {
+  readers.length=0;
+  editStatus('editing',help);
   showList();
   const step=draft[selected], panel=get('fields');
   panel.replaceChildren();
@@ -88,31 +111,45 @@ function editor() {
     const input=node(json || k==='fallbacks'?'textarea':'input','');
     input.id='prop-'+k;
     input.autocomplete='off';
+    input.spellcheck=false;
     input.value=k==='fallbacks' ? (step[k] ?? []).join('\n') : json ? JSON.stringify(step[k] ?? {},null,2) : (step[k] ?? '');
-    input.oninput=()=>{
+    let previous=input.value;
+    const read=()=>{
       const v=input.value;
+      if (v===previous) return;
+      previous=v;
       input.setCustomValidity('');
-      invalid.delete(step);
       if (!v) delete step[k];
       else if (json) {
-        try {step[k]=JSON.parse(v);} catch {invalid.add(step);input.setCustomValidity('Enter valid JSON');}
+        try {step[k]=JSON.parse(v);} catch {input.setCustomValidity('Enter valid JSON');}
       } else step[k]=k==='timeout'?Number(v):k==='fallbacks'?v.split('\n').map(s=>s.trim()).filter(Boolean):v;
-      showList();
+      return true;
     };
+    readers.push(read);
+    input.oninput=input.onchange=()=>{if (read()) {editStatus('editing',help);showList();}};
     label.append(input);
     panel.append(label);
   }
 }
 get('build').onclick=async()=>{
-  const flow=await request('/workflow');
-  draft=flow.steps;
-  invalid.clear();
-  startUrl=flow.url;
-  selected=Math.max(0,draft.length-1);
-  get('builder').showModal();
-  editor();
+  get('build').disabled=true;
+  draftRevision=revision;
+  try {
+    const flow=await request('/workflow');
+    draft=flow.steps;
+    startUrl=flow.url;
+    selected=Math.max(0,draft.length-1);
+    builder.showModal();
+    editor();
+  } catch (error) {
+    if (error.status===403) return expired();
+    get('notice').textContent='Could not open the workflow. Check the Studio connection and try Build again.';
+  } finally {
+    get('build').disabled=get('status').dataset.state!=='ready';
+  }
 };
 get('add').onclick=()=>{
+  if (!commitFields()) return;
   const action=get('action').value;
   const step=fresh(action);
   if (['navigate','tab'].includes(action)) step.url=startUrl;
@@ -126,21 +163,33 @@ get('add').onclick=()=>{
 get('up').onclick=()=>move(selected,selected-1);
 get('down').onclick=()=>move(selected,selected+1);
 get('remove').onclick=()=>{
-  invalid.delete(draft[selected]);
   draft.splice(selected,1);
   selected=Math.max(0,Math.min(selected,draft.length-1));
   editor();
 };
-get('discard').onclick=()=>get('builder').close();
+get('discard').onclick=()=>builder.close();
+builder.oncancel=event=>{if (builder.dataset.edit==='saving') event.preventDefault();};
 get('apply').onclick=async()=>{
-  const bad=get('fields').querySelector(':invalid');
-  if (bad) return bad.reportValidity();
-  if (invalid.size) {
-    selected=draft.indexOf([...invalid][0]);
+  if (builder.dataset.edit==='saving' || !commitFields()) return;
+  const missing=draft.findIndex(s=>fields[s.action].includes('css') && s.action!=='if' && !s.css?.trim());
+  if (missing>=0) {
+    selected=missing;
     editor();
-    get('hint').textContent='Correct the invalid JSON in this step before applying changes.';
+    editStatus('error','Enter a CSS selector for step '+(missing+1)+'.');
+    get('prop-css').focus();
     return;
   }
-  if (await send('edit',{value:draft})) get('builder').close();
-  else get('hint').textContent=get('notice').textContent;
+  editStatus('saving','Applying changes…');
+  const grid=builder.querySelector('.edit-grid');
+  grid.inert=get('discard').disabled=get('apply').disabled=true;
+  try {
+    if (await send('edit',{value:draft,revision:draftRevision})) {
+      editStatus('applied',help);
+      builder.close();
+    } else editStatus('error',get('notice').textContent);
+  } finally {
+    grid.inert=false;
+    if (get('status').dataset.state!=='offline') get('discard').disabled=get('apply').disabled=false;
+    else builder.close();
+  }
 };

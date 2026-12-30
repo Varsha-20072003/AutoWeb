@@ -34,9 +34,10 @@ export class Session extends Machine {
     };
   }
 
-  async command({command, index, name, value}) {
+  async command({command, index, name, value, revision}) {
     check(this.status!=='stopped' || command==='stop','State','Session has stopped');
     if (command==='edit') {
+      check(revision===undefined || revision===this.revision,'StaleEdit','The session changed during editing');
       check(this.status==='ready' && !this.busy && Array.isArray(value),'State','Edit before starting');
       this.configure({version:2,steps:value,url:this.url,skipped:this.skipped});
       this.breakpoints.clear();
