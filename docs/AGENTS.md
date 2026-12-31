@@ -30,6 +30,14 @@ One process owns the queue. A worker must wait for its GO line while the parent 
 - Job state is distinct from browser batch checkpoints. Browser project checkpoints support record-level reconciliation. SQL jobs maintain a stable file under Jobs for the effective query, site, browser and selected context. Never delete receipt files to force a repeat.
 - SQL and Python inputs must remain on approved storage. Python isolated mode still allows arbitrary actions under the user account. No credentials, MFA handling, endpoint protection exceptions, unrestricted external delivery or automatic execution of model replies. Keep approvals outside imported definitions.
 
+## Beta 2 maintenance notes
+
+- The Studio API returns a definition fingerprint per ID in state.revisions. Save edits with the fingerprint held when editing began. New Studio definitions and CLI imports require an unused ID. Python Job.save remains an explicit registration or replacement. Job.run compares the prepared definition against the stored job.
+- Keep the runner lock around recording and worker transitions. The browser communicator has a separate lock. Release the runner lock before closing the recorder. Hotkey capture uses one background thread at a time, with stale results discarded after Stop.
+- Active run visibility is independent of the history cap. Terminal receipts can be pruned. Preserve original timestamps, event keys and retry ancestry for SQL date substitutions. Use static diagnostics only. Keep raw browser errors, report rows and SQL out of run messages.
+- External effects remain relevant for the entire run. On a later failure, keep the job uncertain. A failed parser or disabled CREATE before any effects can fail normally. Keep the database context check and Run click inside one browser call.
+- Start regression work with tests/test_runner_regressions.py, tests/test_dashboard.py and tests/sql_export.test.mjs. The Windows guard tests use simulated input. Run the native pilot separately before any claim of Windows compatibility.
+
 ## Extending and testing
 
 1. Add an action and editable field names to ACTIONS. Specify validation, execution permissions, supported types, recovery and any new metadata. Add a matching executor branch and update dashboard controls for typed fields.

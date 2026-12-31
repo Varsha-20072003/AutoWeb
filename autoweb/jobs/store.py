@@ -58,6 +58,23 @@ def due_time(trigger, now, anchor):
     return due.timestamp()
 
 
+def next_time(trigger, now, anchor):
+    """Compute the next calendar slot without queueing or moving the cursor."""
+    kind = trigger["kind"]
+    if kind == "interval":
+        return due_time(trigger,now,anchor) + trigger["minutes"]*60
+    if kind not in ("daily","weekdays"):
+        return None
+    hour, minute = map(int,trigger["time"].split(":"))
+    slot = datetime.fromtimestamp(now).replace(hour=hour,minute=minute,second=0,microsecond=0,fold=0)
+    days = trigger.get("days") or (range(5) if kind=="weekdays" else range(7))
+    for _ in range(8):
+        if slot.weekday() in days and slot.timestamp() > now:
+            return slot.timestamp()
+        slot += timedelta(days=1)
+    return None
+
+
 def in_window(window, now):
     if not window:
         return True
@@ -86,6 +103,9 @@ class Store:
               created REAL, started REAL, finished REAL, source TEXT, sha TEXT, approval TEXT,
               step INTEGER DEFAULT 0, message TEXT DEFAULT '', output TEXT DEFAULT '', UNIQUE(job,event));
             CREATE INDEX IF NOT EXISTS queue ON runs(status,priority DESC,created);
+            CREATE INDEX IF NOT EXISTS job_status ON runs(job,status,finished);
+            CREATE INDEX IF NOT EXISTS run_finish ON runs(status,finished);
+            CREATE INDEX IF NOT EXISTS recent_runs ON runs(created DESC);
             CREATE TABLE IF NOT EXISTS grants(approval TEXT PRIMARY KEY, job TEXT);
             CREATE TABLE IF NOT EXISTS timeline(
               run TEXT, step INTEGER, action TEXT, start REAL, end REAL, PRIMARY KEY(run,step));
@@ -110,26 +130,32 @@ class Store:
             row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
             return json.loads(row[0]) if row else None
 
-    def save(self, job, enabled=True):
+    def prepare(self, job):
         job = json.loads(encode(validate(job)))
-        ident = job["id"]
-        now = time.time()
         for obj, key in ((job,"source"),(job["trigger"],"folder")):
             if obj.get(key):
                 path = Path(obj[key])
-                obj[key] = str(path.absolute() if path.is_absolute() else (self.root / path).resolve())
+                obj[key] = str(path.absolute() if path.is_absolute() else self.root / path)
         for step in job["steps"]:
             for key in ("file","folder"):
                 if step.get(key) and not Path(step[key]).is_absolute():
-                    step[key] = str((self.root / step[key]).resolve())
+                    step[key] = str(self.root / step[key])
             if step["op"]=="sql" and not step.get("url"):
                 from tools.sql_script import CONFIG
                 require(CONFIG.is_file(), "Enter the approved SQL Lab URL.")
                 step["url"] = json.loads(CONFIG.read_text(encoding="utf-8"))["url"]
-        spec = encode(validate(job))
+        return validate(job)
+
+    def save(self, job, enabled=True, *, create_only=False, revision=None):
+        job = self.prepare(job)
+        ident, spec, now = job["id"], encode(job), time.time()
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             known = {r["id"]:json.loads(r["spec"]) for r in db.execute("SELECT * FROM jobs")}
+            require(not create_only or ident not in known, "This ID exists. Choose a different ID.")
+            if revision is not None:
+                require(fingerprint(known.get(ident)) == revision,
+                        "Another tab changed this task. Reopen the latest version before saving.")
             parent, visited = job, {ident}
             while parent["trigger"]["kind"] == "after":
                 key = parent["trigger"]["job"]
@@ -141,11 +167,19 @@ class Store:
             if known.get(ident) == job:
                 db.execute("UPDATE jobs SET enabled=? WHERE id=?", (enabled, ident))
                 return ident
-            db.execute("UPDATE runs SET status='cancelled',finished=? WHERE job=? AND status IN ('queued','review')", (now, ident))
+            # Pending events may be picked up under a revised definition.
+            # Leave completed inbox hashes reserved across edits and cleanup.
+            db.execute("UPDATE runs SET status='cancelled',finished=?,event=NULL WHERE job=? AND status IN ('queued','review')", (now, ident))
             db.execute("DELETE FROM grants WHERE job=?", (ident,))
             db.execute("INSERT OR REPLACE INTO jobs(id,spec,enabled,anchor,last) VALUES(?,?,?,?,?)",
                        (ident, spec, enabled, now, now))
             db.execute("INSERT INTO versions VALUES(?,?,?)", (ident, now, spec))
+        return ident
+
+    def enable(self, ident, enabled):
+        with self.db() as db:
+            updated = db.execute("UPDATE jobs SET enabled=? WHERE id=?", (bool(enabled), ident))
+            require(updated.rowcount, "Unknown job.")
         return ident
 
     def job(self, ident):
@@ -169,19 +203,25 @@ class Store:
             with self.db() as db:
                 if db.execute("SELECT 1 FROM runs WHERE job=? AND event=?", (ident,event)).fetchone():
                     return
+        if job["trigger"]["kind"] == "after" and not event:
+            raise ValueError("Run the prerequisite first. This job starts on its success.")
         source = source or job.get("source")
         if job["trigger"]["kind"] == "watch" and not source:
             raise ValueError("Add a matching file to this job's inbox.")
-        sha = digest(source) if source else ""
-        if source and job["trigger"]["kind"] == "watch" and event is None:
-            event = "inbox/" + sha
-        token = grant(job, sha)
-        rid = uuid.uuid4().hex
         ops = {s["op"] for s in job["steps"]}
         if "python" in ops:
             require(source and Path(source).suffix.lower() == ".py", "Python requires a .py source.")
         if "sql" in ops:
             require(source and Path(source).suffix.lower() == ".sql", "SQL Lab requires a .sql source.")
+        if not source and ops & {"stream", "copy", "archive"}:
+            raise ValueError("The prerequisite produced no available input file.")
+        if source and ops & {"python", "sql"}:
+            require(regular(source).stat().st_size <= 512 * 1024, "Choose a script under 512 KiB for review.")
+        sha = digest(source) if source else ""
+        if source and job["trigger"]["kind"] == "watch" and event is None:
+            event = "inbox/" + sha
+        token = grant(job, sha)
+        rid = uuid.uuid4().hex
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute("SELECT * FROM jobs WHERE id=?", (ident,)).fetchone()
@@ -201,26 +241,70 @@ class Store:
         require(row["approval"] == token, "Review the current definition first.")
         if decision in ("once","always"):
             require(row["status"] == "review", "This run is no longer awaiting approval.")
+            require(grant(json.loads(row["spec"]), row["sha"]) == token,
+                    "The runtime changed. Refresh the review before approving.")
             require(not row["source"] or digest(row["source"]) == row["sha"], "Input changed. Reject this run and queue again.")
         else:
             require(decision in ("cancel", "resolved"), "Unknown review decision.")
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             if decision in ("once", "always"):
-                changed = db.execute("UPDATE runs SET status='queued' WHERE id=? AND status='review'",(ident,))
+                changed = db.execute("UPDATE runs SET status='queued' WHERE id=? AND status='review' AND approval=?",(ident,token))
                 require(changed.rowcount, "Already reviewed.")
                 if decision == "always":
                     db.execute("INSERT OR IGNORE INTO grants VALUES(?,?)", (token,row["job"]))
             else:
                 allowed = ("uncertain",) if decision == "resolved" else ("review","queued")
                 require(row["status"] in allowed, "Run cannot be changed.")
-                db.execute("UPDATE runs SET status=?,finished=? WHERE id=? AND status=?",
-                           ("resolved" if decision=="resolved" else "cancelled",time.time(),ident,row["status"]))
+                changed = db.execute("""UPDATE runs SET status=?,finished=?
+                    WHERE id=? AND status=? AND approval=?""",
+                    ("resolved" if decision=="resolved" else "cancelled",time.time(),ident,row["status"],token))
+                require(changed.rowcount, "The run has already changed. Check its current status.")
+
+    def _watch(self, job, anchor, now, seen):
+        ident, trigger = job["id"], job["trigger"]
+        folder = Path(trigger["folder"])
+        require(folder.is_dir(), "Inbox unavailable.")
+        errors = 0
+        for path in sorted(folder.glob(trigger["pattern"])):
+            if path.name.startswith((".", "~")) or path.suffix.lower() in (
+                    ".part", ".tmp", ".crdownload", ".download", ".partial"):
+                continue
+            try:
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                key = (ident, anchor, str(path))
+                stamp = (info.st_mtime_ns, info.st_ctime_ns, info.st_size, info.st_ino)
+                prior = self.seen.get(key)
+                if not prior or prior[0] != stamp:
+                    seen[key] = (stamp, now)
+                elif prior[1] is not None and now - prior[1] >= 3:
+                    self.queue(ident, path, expected=job, now=now)
+                    seen[key] = (stamp, None)
+                else:
+                    seen[key] = prior
+            except (OSError, ValueError):
+                # One locked or unsupported file cannot stall later candidates.
+                errors += 1
+        if errors:
+            return f"Skipped {errors} unavailable or incompatible file(s). Check the pattern and permissions."
+        return ""
+
+    def _expire(self, db, now):
+        for row in db.execute("""SELECT r.id, r.created, j.spec FROM runs r JOIN jobs j ON j.id=r.job
+                                 WHERE r.status IN ('queued','review') AND j.spec LIKE '%"expires":%'"""):
+            ttl = json.loads(row["spec"]).get("expires", 0)
+            if ttl and now >= row["created"] + 60*ttl:
+                db.execute("""UPDATE runs SET status='expired',finished=?
+                              WHERE id=? AND status IN ('queued','review')""", (now,row["id"]))
 
     def tick(self, now=None):
         now = time.time() if now is None else now
         with self.db() as db:
+            self._expire(db, now)
             jobs = list(db.execute("SELECT * FROM jobs WHERE enabled=1"))
+        seen = {}
         for row in jobs:
             job = json.loads(row["spec"])
             ident, t = job["id"],job["trigger"]
@@ -228,21 +312,7 @@ class Store:
             error = ""
             try:
                 if kind == "watch":
-                    folder = Path(t["folder"])
-                    require(folder.is_dir(), "Inbox unavailable.")
-                    for path in sorted(folder.glob(t["pattern"])):
-                        if not path.is_file() or path.name.startswith((".", "~")) or path.suffix.lower() in (
-                                ".part",".tmp",".crdownload",".download",".partial"):
-                            continue
-                        info = path.stat()
-                        key = (ident,row["anchor"],str(path))
-                        stamp = (info.st_mtime_ns,info.st_size,info.st_ino)
-                        prior = self.seen.get(key)
-                        if not prior or prior[0] != stamp:
-                            self.seen[key] = (stamp,now)
-                        elif prior[1] is not None and now-prior[1] >= 3:
-                            self.queue(ident,path,expected=job,now=now)
-                            self.seen[key] = (stamp,None)
+                    error = self._watch(job, row["anchor"], now, seen)
                 elif kind in ("interval", "daily", "weekdays"):
                     due = due_time(t,now,row["anchor"])
                     if due > row["last"]:
@@ -257,21 +327,40 @@ class Store:
                     handles = {w["hwnd"] for w in windows() if w["app"].casefold()==t["app"].casefold()}
                     if handles and not self.seen.get(ident):
                         self.queue(ident,event="app/"+str(now),expected=job,now=now)
-                    self.seen[ident] = handles
+                    seen[ident] = handles
                 elif kind == "after":
                     with self.db() as db:
                         parents = list(db.execute("""SELECT id,output FROM runs WHERE job=? AND status='done'
                             AND finished>=? AND id NOT IN (SELECT parent FROM links WHERE child=?)""",
                             (t["job"],row["anchor"],ident)))
                     for p in parents:
-                        self.queue(ident,p["output"] if Path(p["output"]).is_file() else None,"after/"+p["id"],expected=job,now=now)
+                        try:
+                            available = p["output"] and Path(p["output"]).is_file()
+                            self.queue(ident, p["output"] if available else None,
+                                       "after/"+p["id"], expected=job, now=now)
+                        except (OSError, ValueError):
+                            error = "A prerequisite output is missing or incompatible. Check its history."
+                            continue
                         with self.db() as db:
                             db.execute("INSERT OR IGNORE INTO links VALUES(?,?)",(p["id"],ident))
             except (OSError, ValueError, RuntimeError, TypeError, KeyError) as exc:
                 error = str(exc) if isinstance(exc,ValueError) else "Source unavailable. Check permissions and paths."
             if row["error"] != error:
                 with self.db() as db:
-                    db.execute("UPDATE jobs SET error=? WHERE id=?", (error,ident))
+                    db.execute("UPDATE jobs SET error=? WHERE id=? AND anchor=?", (error,ident,row["anchor"]))
+        self.seen = seen
+
+    def sql_date(self, run):
+        """A retry keeps the original local date, even after an overnight hold."""
+        seen = set()
+        with self.db() as db:
+            while (run["event"] or "").startswith("retry/"):
+                parent = run["event"][6:]
+                require(parent not in seen, "Invalid retry history. Check previous attempts.")
+                seen.add(parent)
+                run = db.execute("SELECT event,created FROM runs WHERE id=?", (parent,)).fetchone()
+                require(run, "Missing retry history. Check previous attempts.")
+        return datetime.fromtimestamp(run["created"]).date()
 
     def retry(self, ident):
         row = self.get(ident)
@@ -309,7 +398,7 @@ class Store:
                     ORDER BY r.priority DESC,r.created,r.rowid"""):
                 job = json.loads(row["spec"])
                 expiry = job.get("expires",0)
-                if expiry and now - row["created"] > expiry*60:
+                if expiry and now - row["created"] >= expiry*60:
                     db.execute("UPDATE runs SET status='expired',finished=? WHERE id=?", (now,row["id"]))
                     continue
                 if not in_window(job["trigger"].get("window"),now):
@@ -329,14 +418,37 @@ class Store:
 
     def recover(self):
         with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for row in db.execute("SELECT id,spec,sha,approval FROM runs WHERE status IN ('queued','review')"):
+                spec = json.loads(row["spec"])
+                token = grant(spec,row["sha"])
+                if token != row["approval"]:
+                    status = "review" if any(s["op"] in RISK for s in spec["steps"]) else "queued"
+                    db.execute("UPDATE runs SET status=?,approval=? WHERE id=?", (status,token,row["id"]))
             db.execute("""UPDATE runs SET status='uncertain',finished=?,
                        message='Runner interrupted. Check effects before resolving. No automatic replay.'
                        WHERE status='running'""", (time.time(),))
 
     def state(self):
+        now = time.time()
+        midnight = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         with self.db() as db:
-            jobs = [dict(**json.loads(r["spec"]),enabled=bool(r["enabled"]),error=r["error"])
-                    for r in db.execute("SELECT * FROM jobs ORDER BY id")]
-            runs = [dict(r) for r in db.execute("""SELECT id,job,status,created,finished,step,message,output FROM runs WHERE status!='archived'
-                    ORDER BY status IN ('running','queued','review','uncertain') DESC,created DESC LIMIT 300""")]
-        return dict(jobs=jobs,runs=runs,paused=bool(self.setting("paused")),root=str(self.root))
+            db.execute("BEGIN")
+            jobs, schedule, revisions = [], {}, {}
+            for row in db.execute("SELECT * FROM jobs ORDER BY id"):
+                spec = json.loads(row["spec"])
+                jobs.append(dict(**spec, enabled=bool(row["enabled"]), error=row["error"]))
+                revisions[row["id"]] = fingerprint(spec)
+                if row["enabled"]:
+                    schedule[row["id"]] = next_time(spec["trigger"], now, row["anchor"])
+            # Never hide an outstanding approval or reconciliation behind a history limit.
+            fields = "SELECT id,job,status,created,started,finished,step,message,output FROM runs "
+            active = db.execute(fields + """WHERE status IN ('running','review','uncertain','queued')
+                ORDER BY status='running' DESC,status='uncertain' DESC, priority DESC,created""")
+            runs = [dict(r) for r in active]
+            recent = db.execute(fields + """WHERE status NOT IN ('running','review','uncertain','queued','archived')
+                ORDER BY created DESC LIMIT 300""")
+            runs.extend(dict(r) for r in recent)
+            completed = db.execute("SELECT count(*) FROM runs WHERE status='done' AND finished>=?",(midnight,)).fetchone()[0]
+        return dict(jobs=jobs,runs=runs,paused=bool(self.setting("paused")),root=str(self.root),
+                    schedule=schedule,revisions=revisions,completedToday=completed)

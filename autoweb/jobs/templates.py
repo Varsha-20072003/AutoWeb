@@ -18,7 +18,7 @@ def templates():
         handoff(Job("Copilot SQL assistant").watch_folder("Inbox","*.sql").sql_lab(browser="edge",limit=1000)),
         handoff(Job("Copilot Python assistant").watch_folder("Inbox","*.py").step("python",args=[])),
         daily("Daily SQL report").sql_lab("Inbox/query.sql",browser="edge",limit=10000).validate().export_excel("daily.xlsx"),
-        Job("Multi stage SQL pipeline").sql_lab("Inbox/stages.sql",create=True,each=True,limit=1000),
+        Job("Multi stage SQL pipeline").sql_lab("Inbox/stages.sql",create=False,each=True,limit=1000),
         read("Excel reconciliation").step("compare",file="Inbox/prior.xlsx",key="id").export_excel("changes.xlsx"),
         daily("Report downloader").step("download",url="https://example.invalid/",css="#download",name="report.csv"),
         read("Bulk portal entry").validate(["id"],key="id").step("web",flow=portal,approvals=["edit","submit"]),

@@ -4,19 +4,27 @@
 
 1. Exit previous runners before updating. From the installed AutoWeb folder, open **tools → Start-AutoWeb.bat**. The Windows launcher detaches the runner. A second launch opens the same local Studio. The equivalent terminal command is `python -m autoweb start` in the inner folder.
 2. Click **Run sample**. After the run shows **done**, open **Details** and **Show folder**. Open report.xlsx. Data contains North with 36 and South with 12. The sample uses three invented records.
-3. Choose **New task**. Pick a template, record a task or start blank. Change the name and ID for a second copy. Relative files are resolved under the local workspace shown in Settings. Use Browse on Windows for other approved local paths.
+3. Choose **New task**. Pick a template, record a task or start blank. Reusing a template suggests another ID. Review the name and ID before saving. Relative files are resolved under the local workspace shown in Settings. Use Browse on Windows for other approved local paths.
 4. Expand each action. Drag or move actions, preview the step list, then save disabled or enabled. Preview checks the definition offline. It cannot test database permissions, UI availability, code safety or live effects.
 5. Use **Automations → Run** for a one-off job. Watched tasks scan for matching files. Review any request in **Approvals**. **History → Details** shows each completed step and output folder. Pause holds future jobs. **Stop all** interrupts the worker and pauses the queue. **Settings → Exit runner** stops monitoring. Closing Studio leaves monitoring active.
 
 A browser controls its own named profile. Finish approved sign-in yourself. The existing browser debugger is available with `python -m autoweb studio edge` and has a separate session lifetime. Use it for browser breakpoints, selector suggestions and batch recovery.
+
+## Working with saved tasks
+
+**Schedule** shows the next calendar slot in local time. The actual start can move later if the queue is paused or busy, a recorder is open, the desktop is locked, or the task has a run window or needs approval. Event triggers such as file changes have no predicted time. For jobs that follow a successful task, open **Prerequisite** and run that task first.
+
+**History** keeps all waiting, running, review and uncertain runs visible alongside the 300 most recent finished runs. Search by task name, ID or message and narrow the list by status. **Completed today** counts completions since local midnight, including jobs started yesterday.
+
+**Approvals** shows the input and definition. Confirm only work you recognize. If a step already submitted a form, executed a script or ran SQL, a failure in a later step can leave a real effect outside AutoWeb. The job stays on hold. Verify the application and any SQL receipts before resolving. Resolving releases waiting runs. Pause the queue first if they also need checking.
 
 ## Daily SQL Lab
 
 Choose **Templates → Copilot SQL assistant**. Set the full SQL Lab page, Edge or Chrome and row limit. Leaving the page blank uses your saved SQL Lab configuration when the job is saved. Choose a dedicated inbox, for example the default Inbox under Settings. Save and enable. Write one UTF-8 file named demo.sql containing `SELECT 1 AS demo;`. Place it in that inbox and wait for **Approvals**. Check the entire file, site and destination. Start with **Approve once**. Check the CSV before using any work data.
 
 - SQL Lab uses one existing active editor. It appends a statement, selects exactly the appended range, checks Run selection and submits one stage at a time. It sets the requested LIMIT for each stage and restores it after the last. A result limit cannot constrain the cost or write volume of CREATE.
-- SELECT, WITH … SELECT and reviewed CREATE TABLE AS SELECT stages are supported. Enable CREATE only for approved writes. Select **Export each SELECT** for numbered CSVs. Otherwise only a final SELECT exports. Empty exports fail closed. A following data action uses the last exported table.
-- In a job SQL file, use `DATE '{{today}}'` or `DATE '{{yesterday}}'` for local calendar dates. Only these date substitutions are defined. Optional database, catalog and schema fields verify visible selections where the site exposes the matching controls. A mismatch stops the job. Leave them blank to use the current context and fully qualify table names.
+- SELECT, WITH … SELECT and reviewed CREATE TABLE AS SELECT stages are supported. New templates start with CREATE off. Enable CREATE only for approved writes. Select **Export each SELECT** for numbered CSVs. Otherwise only a final SELECT exports. Empty exports fail closed. A following data action uses the last exported table.
+- In a job SQL file, use `DATE '{{today}}'` or `DATE '{{yesterday}}'` for local calendar dates. The date is the local date of the original queued run, including after a wait or retry. Check it in Details. Queue a fresh run to use a new date. Optional database, catalog and schema fields verify visible selections where the site exposes the matching controls. A mismatch stops the job. Leave them blank to use the current context and fully qualify table names.
 - Every different downloaded file requires a new review. For a recurring report use **Daily SQL report** with a fixed file, or an interval or weekday trigger. Check the job timeout for long scripts.
 - The stable query snapshot lives in Jobs. For a pending CREATE, check database history and the table. Use the matching snapshot and exact URL/browser with the [SQL reconciliation commands](sql-script.md). Resolving a queue entry alone does not clear a pending database stage.
 
@@ -30,8 +38,9 @@ The Python assistant template watches *.py. AutoWeb checks the bytes, shows the 
 
 ## Browser and desktop
 
-- Record opens a dedicated browser. Complete sign-in before pressing Start recording. Perform actions and choose Finish. Review skipped interactions and fill variables. Action cards support browser branches, row loops, named inputs and advanced workflow JSON. Use `row.id` for the current record in an each block. Supply `end` for every open block. Do not put passwords or keys in the editor.
+- Record opens a dedicated browser. Recording reserves the runner until you finish or cancel. Return to **Record** to continue after switching pages. Complete sign-in before pressing Start recording. Perform actions and choose Finish. Review skipped interactions and fill variables. Action cards support browser branches, row loops, named inputs and advanced workflow JSON. Use `row.id` for the current record in an each block. Supply `end` for every open block. Do not put passwords or keys in the editor.
 - Windows recording uses **List windows**, then an exact visible target. Hover over a control and press **Ctrl+Alt+F8** to mark it. Repeat for each desired action and finish capture. Named mode records Invoke targets. Uncheck it for window-relative clicks. The recorder never records text or global key sequences. Insert shortcuts, waits, fills and other actions explicitly. Add a focus action before replay if the target is in the background.
+- **Wait** allows up to 15 seconds for a unique window and optional named control. **Focus** restores a minimized window and preserves a maximized one. For coordinate steps, keep the recorded window size and scaling and leave the pointer alone. If a named control cannot be invoked, choose a supported control. Capture never runs it as a test.
 - The desktop library supports launch, focus, wait, move, minimize, maximize, restore, close, named invoke and fill, click, double, drag, scroll, copy, paste and a small shortcut list. Use exact application paths, titles and control names or #automationId. Window-relative coordinates require matching width, height and DPI. Keep the target visible and unobstructed. Do not use coordinate actions near sensitive controls.
 - **Ctrl+Alt+F10** is the emergency stop on Windows. Check Settings for availability before running. If another application owns that shortcut, desktop tasks are blocked. A stop cannot undo work already submitted.
 
@@ -40,6 +49,9 @@ The Python assistant template watches *.py. AutoWeb checks the bytes, shows the 
 | Situation | What to do |
 | --- | --- |
 | No new task appears | Confirm the runner is active, the job enabled and the pattern correct. Files must stay unchanged between scans. Identical contents are processed once per watched job. |
+| Another tab changed the task | Keep a local record of your edits, reopen the latest definition and merge them. Older drafts cannot silently replace a changed definition. |
+| Unsupported file in an inbox | Narrow the filename pattern. Use .sql for SQL Lab or .py for Python. Keep each script at or below 512 KiB. Other matching files still get checked. |
+| Database or schema changed | Inspect the selected database, catalog and schema. Check Query history and any pending CREATE stage before trying again. |
 | Review file changed | Reject the stale review. Wait for the new file or start a new manual run. |
 | Uncertain | Inspect the application and any applicable SQL journal. Only then choose I verified the outcome. Queue a new attempt only when all effects are understood. |
 | Browser already running | Close the other AutoWeb session gracefully. Check the profile before retrying. |
@@ -83,7 +95,7 @@ python -m autoweb jobs history
 python -m autoweb jobs export weekly-totals
 ```
 
-Queue commands require an active runner to consume the queue. The CLI also supports import of a job JSON file as disabled, enable and disable by ID. Generated code queues an already registered job. Export JSON for portable definitions. The action catalogue is available through describe --json. Use stream for incremental CSV, TSV or JSONL validation and export. Sorting, comparison, joins, reports and basic XLSX tables materialize records in memory. Use the existing browser batch projects for per-row checkpoints.
+Queue commands require an active runner to consume the queue. CLI import creates a disabled job under a new ID. Existing IDs are protected. Use Studio to edit the existing task or choose another ID. In Python, save after changing a Job before calling run(). Generated code queues an already registered job. Export JSON for portable definitions. The action catalogue is available through describe --json. Use stream for incremental CSV, TSV or JSONL validation and export. Sorting, comparison, joins, reports and basic XLSX tables materialize records in memory. Use the existing browser batch projects for per-row checkpoints.
 
 ## Windows pilot checklist
 

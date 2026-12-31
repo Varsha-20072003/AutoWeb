@@ -15,6 +15,10 @@ if os.name == "nt":
     user = c.WinDLL("user32",use_last_error=True)
     kernel = c.WinDLL("kernel32",use_last_error=True)
     ole = c.OleDLL("ole32")
+    # These functions return void, so they must not be interpreted as HRESULTs.
+    cleanup = c.WinDLL("ole32")
+    cleanup.CoUninitialize.restype = cleanup.CoTaskMemFree.restype = None
+    cleanup.CoTaskMemFree.argtypes = [c.c_void_p]
     user.GetForegroundWindow.restype = w.HWND
     user.OpenInputDesktop.restype = w.HANDLE
     user.GetAncestor.restype = w.HWND
@@ -50,12 +54,12 @@ def choose(kind):
         try:
             return c.wstring_at(path)
         finally:
-            ole.CoTaskMemFree(path)
+            cleanup.CoTaskMemFree(path)
     finally:
         for ref in (item,dialog):
             if ref.value:
                 call(ref,2)
-        ole.CoUninitialize()
+        cleanup.CoUninitialize()
 
 
 def unlocked():
@@ -177,7 +181,7 @@ def automation():
         for obj in reversed(objects):
             if obj.value:
                 call(obj,2)
-        ole.CoUninitialize()
+        cleanup.CoUninitialize()
 
 
 def safe_element(obj):
@@ -206,12 +210,16 @@ def control(hwnd, target, action="find", value=None, document=False):
         for el in elements(root):
             if (name(el,29)==target[1:] if target.startswith("#") else name(el,23)==target) and safe_element(el):
                 found.append(el)
+        if not found and action=="wait":
+            return {"found":False}
         check(len(found)==1,"Choose one unique visible, enabled, non-password control.")
-        if action in ("invoke","fill"):
+        if action in ("invoke","fill","check-invoke"):
             fill = action=="fill"
             iid = guid("a94cd8b1-0844-4cd6-9d2d-640537ab39e9" if fill else "fb377fbe-8ea6-46d5-9c73-6499642d3059")
             pattern = keep(output(found[0],14,I(10002 if fill else 10000),c.pointer(iid)))
             check(user.GetForegroundWindow()==hwnd and unlocked() and safe_element(found[0]))
+            if action=="check-invoke":
+                return {"found":True}
             if fill:
                 call(pattern,3,c.c_wchar_p(str(value)))
             else:
@@ -246,19 +254,26 @@ def act(spec):
     end = time.monotonic()+15
     while True:
         matches = match(windows(),spec)
-        if matches or time.monotonic()>=end or action!="wait":
+        check(len(matches)<=1,"Choose exactly one matching window.")
+        if action!="wait":
             break
+        if matches and (not spec.get("control") or control(
+                matches[0]["hwnd"],spec["control"],"wait")["found"]):
+            return
+        check(time.monotonic()<end,"Timed out waiting for the selected window or control.")
+        check(unlocked(),"Unlock the desktop before waiting for a control.")
         time.sleep(.25)
     check(len(matches)==1,"Choose exactly one matching window.")
     item = matches[0]
     hwnd = w.HWND(item["hwnd"])
-    if action=="wait":
-        if spec.get("control"):
-            control(item["hwnd"],spec["control"])
-        return
     if action=="focus":
-        user.ShowWindow(hwnd,9)
+        # SW_RESTORE unmaximizes a maximized window, invalidating recorded points.
+        if user.IsIconic(hwnd):
+            user.ShowWindow(hwnd,9)
         user.SetForegroundWindow(hwnd)
+        deadline = time.monotonic()+1
+        while user.GetForegroundWindow()!=item["hwnd"] and time.monotonic()<deadline:
+            time.sleep(.05)
     foreground(item)
     if action=="focus":
         return
@@ -294,6 +309,14 @@ def act(spec):
             hit = user.WindowFromPoint(point)
             check(hit and user.GetAncestor(w.HWND(hit),2)==item["hwnd"])
             check(user.SetCursorPos(point.x,point.y))
+            actual = w.POINT()
+            check(user.GetCursorPos(c.byref(actual)) and (actual.x,actual.y)==(point.x,point.y),
+                  "Cursor moved or was clipped. Check the selected monitor.")
+            foreground(item)
+            check(coordinates(info(item["hwnd"]),spec,x,y)==(actual.x,actual.y),
+                  "The window moved. Check the selected position.")
+            hit = user.WindowFromPoint(actual)
+            check(hit and user.GetAncestor(w.HWND(hit),2)==item["hwnd"])
         for _ in range(2 if action=="double" else 1):
             move(spec["x"],spec["y"])
             if action=="scroll":
@@ -311,6 +334,7 @@ def act(spec):
 
 def capture(item,named=True):
     """Capture only on the user's explicit hotkey. No keyboard or text hook."""
+    user.SetThreadDpiAwarenessContext(c.c_void_p(-4))
     foreground(item)
     point = w.POINT()
     check(user.GetCursorPos(c.byref(point)))
@@ -322,7 +346,7 @@ def capture(item,named=True):
         if named:
             key = name(el,29)
             target = "#"+key if key else name(el,23)
-            control(item["hwnd"],target)
+            control(item["hwnd"],target,"check-invoke")
             return dict(step,action="invoke",control=target)
     frame = info(item["hwnd"])
     return dict(step,action="click",x=point.x-frame["x"],y=point.y-frame["y"],

@@ -1,8 +1,18 @@
-# AutoWeb 4.0.0-beta.1
+# AutoWeb 4.0.0-beta.2
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
 **Upgrading from 3.0.x** requires the new outer `setup.py` once. The 3.1 installer reads the new release tabs and retains access to older releases. See [distribution](docs/distribution.md).
+
+## What changed in beta 2
+
+- A failed check after an external action now puts that job on hold. Check what happened in the target application before resolving it in **Approvals**.
+- A locked or incompatible file no longer blocks the rest of an inbox. Expired reviews release the schedule. Recorders and workers take turns.
+- **Schedule** shows the next calendar slot. Choose days with checkboxes. **History** searches recent runs and keeps outstanding decisions visible. Studio detects conflicting edits.
+- SQL Lab checks the chosen database, catalog and schema again at Run. A retry keeps the original SQL date. Multi-file exports check every CSV name before starting.
+- The Windows recorder leaves maximized windows maximized. Replay waits for delayed named controls and stops if the pointer misses the chosen point.
+
+**Updating from beta 1** — Finish active work, exit the runner and follow [the update guide](docs/distribution.md). Review pending executable and browser actions again after updating. The beta uses the same local workspace. No new packages are required.
 
 ## New in the 4.0 beta
 

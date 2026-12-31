@@ -54,17 +54,24 @@ def _check_csv(path, limit):
         with path.open("r", encoding="utf-8-sig", newline="") as data:
             rows = csv.reader(data, strict=True)
             header = next(rows, [])
-            if not any(header):
+            if not header or any(not name.strip() or "\0" in name for name in header):
                 raise ValueError("Missing CSV header.")
             count = 0
-            for count, row in enumerate(rows, 1):
-                if count > limit or (row and len(row) != len(header)):
+            for row in rows:
+                if not row:
+                    continue
+                count += 1
+                if count > limit or len(row) != len(header) or any("\0" in cell for cell in row):
                     raise ValueError("The CSV exceeds the requested limit or has inconsistent columns.")
             if not count:
                 raise ValueError("No data rows. Check Results in SQL Lab.")
             return count
     except (UnicodeError, csv.Error):
         raise ValueError("The downloaded file is not a valid UTF-8 CSV.") from None
+
+
+class SqlDiagnostic(RuntimeError):
+    """A static, user-facing diagnostic from the SQL Lab adapter."""
 
 
 def _browser(job, checkpoint=None):
@@ -77,6 +84,7 @@ def _browser(job, checkpoint=None):
         try:
             proc.stdin.write(json.dumps(job) + "\n")
             proc.stdin.flush()
+            diagnostic = None
             for line in proc.stdout:
                 message = json.loads(line)
                 if "stage" in message and checkpoint is not None:
@@ -84,6 +92,8 @@ def _browser(job, checkpoint=None):
                     checkpoint(message["stage"], message["status"])
                     proc.stdin.write('"ok"\n')
                     proc.stdin.flush()
+                elif "diagnostic" in message:
+                    diagnostic = message["diagnostic"]
                 elif "ask" in message:
                     try:
                         answer = input(message["ask"] + " ").strip().lower()
@@ -92,6 +102,8 @@ def _browser(job, checkpoint=None):
                     proc.stdin.write(json.dumps(answer) + "\n")
                     proc.stdin.flush()
             if proc.wait():
+                if diagnostic:
+                    raise SqlDiagnostic(diagnostic)
                 raise RuntimeError("SQL Lab export stopped. No new CSV was saved.")
         finally:
             proc.stdin.close()
@@ -118,8 +130,12 @@ def _run_export(job, output=None, checkpoint=None):
     target = Path(output or datetime.now().strftime("sql_lab_%Y%m%d_%H%M%S_%f.csv")).absolute()
     if target.suffix.lower() != ".csv" or not target.parent.is_dir() or ":" in target.name:
         raise ValueError("Choose a .csv file in an existing approved folder.")
-    if os.path.lexists(target):
-        raise FileExistsError("Output already exists. Choose another CSV name.")
+    numbered = bool(job.get("each"))
+    targets = ([(f"stage-{step['number']}.csv", target.with_name(f"{target.stem}-{step['number']}.csv"))
+                for step in job["steps"] if step["kind"] == "select"]
+               if numbered else [("result.csv", target)])
+    if not job.get("noExport") and any(os.path.lexists(dest) for _,dest in targets):
+        raise FileExistsError("Output already exists. Choose a new CSV name.")
     with tempfile.TemporaryDirectory(prefix=".autoweb-", dir=target.parent) as folder:
         job["folder"] = folder
         if checkpoint is None:
@@ -128,28 +144,35 @@ def _run_export(job, output=None, checkpoint=None):
             _browser(job, checkpoint)
         if job["prepare"] or job.get("noExport"):
             return None
-        if job.get("each"):
-            pairs = [(Path(folder) / f"stage-{step['number']}.csv",
-                      target.with_name(f"{target.stem}-{step['number']}.csv"))
-                     for step in job["steps"] if step["kind"] == "select"]
+        pairs = [(Path(folder) / name, dest) for name, dest in targets]
+        for staged, final in pairs:
+            count = _check_csv(staged, limit)
+            if os.path.lexists(final):
+                raise FileExistsError("Output already exists. Choose a new CSV name.")
+        # Publish only verified files. A concurrent writer must never be overwritten.
+        # Windows rename refuses an existing destination and also works on
+        # volumes without hard links. Remember identities for best-effort rollback.
+        published = []
+        try:
             for staged, final in pairs:
-                _check_csv(staged, limit)
-                if os.path.lexists(final):
-                    raise FileExistsError("A numbered report exists. Choose a new output name.")
-            for staged, final in pairs:
+                identity = staged.stat()
                 if os.name == "nt":
                     staged.rename(final)
                 else:
                     os.link(staged, final)
+                published.append((identity, final))
+        except OSError:
+            for identity, final in published:
+                try:
+                    if identity.st_ino and os.path.samestat(identity, final.lstat()):
+                        final.unlink()
+                except OSError:
+                    pass
+            raise
+        if numbered:
+            for _, final in pairs:
                 print("Saved", final)
-            return [final for _, final in pairs]
-        staged = Path(folder) / "result.csv"
-        count = _check_csv(staged, limit)
-        # Publish only after validation. Never replace a concurrent output file.
-        if os.name == "nt":
-            staged.rename(target)
-        else:
-            os.link(staged, target)
+            return [final for _,final in pairs]
     print(f"Saved {count} data row{'s' if count != 1 else ''} to {target}")
     return target
 

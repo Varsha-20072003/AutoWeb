@@ -108,12 +108,15 @@ class Runner:
         self.wake = threading.Event()
         self.lock = threading.RLock()
         self.worker = None
+        self.browser_recording = False
+        self.cancel_recorder = None
         self.hotkey = self.capture_key = self.has_tray = False
         self.url = ""
         self.info = capabilities()
         self.tray_ready = threading.Event()
         self.recording = None
         self.captures = []
+        self.capturing = threading.Lock()
         self.alert = ""
         self.interactive = True
 
@@ -122,12 +125,24 @@ class Runner:
             threading.Thread(target=webbrowser.open,args=(self.url,),daemon=True).start()
             return
         if cmd=="capture":
-            if self.recording:
-                try:
-                    self.captures.append(desktop.capture(*self.recording))
-                    self.alert = f"Recorded {len(self.captures)} desktop actions."
-                except Exception:
-                    self.alert = "Nothing recorded. Check focus and the control."
+            # UI Automation can block on an unresponsive app. Keep the tray
+            # message loop available for emergency stop. Never queue stale points.
+            target = self.recording
+            if target and self.capturing.acquire(blocking=False):
+                def capture():
+                    try:
+                        step = desktop.capture(*target)
+                        with self.lock:
+                            if target is self.recording:
+                                self.captures.append(step)
+                                self.alert = f"Recorded {len(self.captures)} desktop actions."
+                    except Exception:
+                        with self.lock:
+                            if target is self.recording:
+                                self.alert = "Nothing recorded. Check focus or choose a unique, clickable control."
+                    finally:
+                        self.capturing.release()
+                threading.Thread(target=capture,daemon=True).start()
             return
         with self.lock:
             if cmd in ("pause","stop"):
@@ -135,12 +150,14 @@ class Runner:
             if cmd=="resume":
                 self.store.setting("paused",False)
             if cmd in ("stop","exit"):
-                self.recording = None
+                self.recording, self.captures, self.alert = None, [], ""
                 if self.worker:
                     self.end_worker("Stopped. Check effects before resolving.")
             if cmd=="exit":
                 self.closing.set()
             self.wake.set()
+        if cmd=="stop" and self.browser_recording and self.cancel_recorder:
+            self.cancel_recorder()
 
     def end_worker(self,error=""):
         worker = self.worker
@@ -157,7 +174,7 @@ class Runner:
                     self.end_worker("Timed out. Check the application before repeating.")
                 elif os.name=="nt" and not desktop.unlocked() and self.ui_task:
                     self.end_worker("Desktop locked. Check effects before repeating.")
-            if self.worker or self.closing.is_set() or self.store.setting("paused") or self.recording:
+            if self.worker or self.closing.is_set() or self.store.setting("paused") or self.recording or self.browser_recording:
                 return
             self.interactive = os.name!="nt" or desktop.unlocked()
             rid = self.store.claim(interactive=self.interactive)
@@ -245,10 +262,9 @@ def start(store, background=False):
         finally:
             runner.command("exit")
             marker.unlink(missing_ok=True)
-            if server.app.browser:
-                server.app.browser.close()
             server.shutdown()
             server.server_close()
+            server.app.cancel_recorder()
 
 
 def main(args):
@@ -288,13 +304,13 @@ def main(args):
         data = next((j for j in templates() if j["id"]==item),None)
         require(data,"Choose a template from Studio.")
     elif ns.action=="import":
-        data = store.save(json.loads(Path(item).read_text(encoding="utf-8-sig")),enabled=False)
+        data = store.save(json.loads(Path(item).read_text(encoding="utf-8-sig")),enabled=False,create_only=True)
     elif ns.action=="check":
         data = plan(json.loads(Path(item).read_text(encoding="utf-8-sig")) if item.endswith(".json") else store.job(item))
     elif ns.action=="export":
         data = store.job(item)
     elif ns.action in ("enable","disable"):
-        data = store.save(store.job(item),enabled=ns.action=="enable")
+        data = store.enable(item, ns.action=="enable")
     else:
         rid = store.queue(item)
         data = dict(id=rid,status=store.get(rid)["status"],next="Start AutoWeb to process the queue.")

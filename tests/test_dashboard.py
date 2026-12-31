@@ -9,7 +9,7 @@ import unittest
 from autoweb import Browser,read_data
 from autoweb.jobs.runner import Runner
 from autoweb.jobs.server import studio
-from autoweb.jobs.store import Store
+from autoweb.jobs.store import Store, digest
 
 
 class Dashboard(unittest.TestCase):
@@ -37,9 +37,22 @@ class Dashboard(unittest.TestCase):
                     page.locator(".row [data-cmd=plan]").click()
                     page.wait_for("dialog[open]")
                     page.locator("[data-cmd=close]").click()
+                    page.locator("[data-path=name]").fill("Updated report")
+                    page.locator(".row [data-cmd=save]").click()
+                    page.locator("[data-cmd=commit][data-id=on]").click()
+                    page.wait_for("[data-cmd=edit][data-id=first-report]")
+                    self.assertEqual(runner.store.job("first-report")["name"],"Updated report")
                     page.locator("[data-cmd=new]").click()
                     page.locator("[data-cmd=blank]").click()
                     page.locator("[data-path=name]").fill("New report")
+                    page.locator("nav [data-id=History]").click()
+                    page.wait_for("[data-cmd=discard]")
+                    page.locator("dialog .bar [data-cmd=close]").click()
+                    self.assertEqual(page.locator("[data-path=name]").value(),"New report")
+                    page.locator('[data-path="trigger.kind"]').select("weekdays")
+                    page.locator("[data-day='5']").click()
+                    self.assertEqual(page.locator("[data-day]:checked").count(),6)
+                    page.locator('[data-path="trigger.kind"]').select("manual")
                     page.locator("[data-id=sample]").click()
                     page.locator(".row [data-cmd=save]").click()
                     page.locator("[data-cmd=commit][data-id=on]").click()
@@ -62,6 +75,11 @@ class Dashboard(unittest.TestCase):
                             break
                         time.sleep(.2)
                     self.assertEqual(page.locator(".badge.done").count(),2)
+                    page.locator("#historySearch").fill("updated")
+                    self.assertEqual(page.locator("#runList .badge.done").count(),1)
+                    page.locator("nav [data-id=Record]").click()
+                    page.wait_for("[data-cmd=record-start]:disabled")
+                    page.wait_for("[data-cmd=record-open]:enabled")
             finally:
                 runner.command("exit")
                 server.shutdown()
@@ -92,6 +110,9 @@ class Dashboard(unittest.TestCase):
                   name.id='attachment';name.textContent=field.files[0].name;
                   document.body.append(name);
                 };
+                document.querySelector('#message').oninput=()=>{
+                  if(location.pathname.endsWith('/switch'))document.querySelector('#account').textContent='changed';
+                };
                 document.querySelector('#send').onclick=()=>{
                   const row=document.createElement('p');
                   row.className='receipt';row.textContent=document.querySelector('#message').value;
@@ -118,8 +139,18 @@ class Dashboard(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     deliver(page,dict(config,account="another"),file)
                 self.assertEqual(page.locator("#attachment").count(),0)
-                deliver(page,config,file)
+                original=digest(file)
+                file.write_text("demo\n2\n")
+                with self.assertRaisesRegex(ValueError,"changed before upload"):
+                    deliver(page,config,file,original)
+                self.assertEqual(page.locator("#attachment").count(),0)
+                deliver(page,config,file,digest(file))
                 self.assertEqual(page.locator(".receipt").text(),config["message"])
                 with self.assertRaises(ValueError):
                     deliver(page,config,file)
                 self.assertEqual(page.locator(".receipt").count(),1)
+                switched=dict(config,url=origin+"/conversation/switch")
+                page.goto(switched["url"])
+                with self.assertRaisesRegex(ValueError,"signed-in work account"):
+                    deliver(page,switched,file)
+                self.assertEqual(page.locator(".receipt").count(),0)

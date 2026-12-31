@@ -6,6 +6,7 @@
   <button class="ant-tabs-nav-add" onclick="job.adds++">+</button>
 </div>
 <div id="script" role="tabpanel">
+  <div data-test="database-select"><span class="ant-select-selection-item">example</span></div>
   <div class="ace_editor">Original</div>
   <button id="run">Run</button>
   <button id="limit">LIMIT:<span class="limitDropdown">10</span></button>
@@ -49,7 +50,9 @@ $('#limit').onclick=()=>{
     const item=document.createElement('li');
     item.setAttribute('role','menuitem');
     item.textContent=n;
-    item.onclick=()=>{job.changes.push(n);$('.limitDropdown').textContent=n;menu.remove()};
+    item.onclick=()=>{
+      if(mode==='switched')$('.ant-select-selection-item').textContent='other';
+      job.changes.push(n);$('.limitDropdown').textContent=n;menu.remove()};
     menu.append(item);
   }
   document.body.append(menu);

@@ -18,7 +18,14 @@ class Studio:
         self.runner = runner
         self.store = runner.store
         self.browser = self.page = None
+        self.browser_name = None
+        self.started = False
         self.lock = threading.Lock()
+        runner.cancel_recorder = self.cancel_recorder
+
+    def cancel_recorder(self):
+        with self.lock:
+            self.close_recorder()
 
     def dispatch(self, action, data):
         r, store = self.runner,self.store
@@ -27,16 +34,17 @@ class Studio:
             return dict(**describe(),templates=templates(),capabilities=r.info)
         if action=="state":
             return dict(**store.state(),alert=r.alert,hotkey=r.hotkey,interactive=r.interactive,
-                        tray=r.has_tray,recording=bool(r.recording),captures=len(r.captures))
+                        tray=r.has_tray,recording=bool(r.recording),captures=len(r.captures),
+                        recorderBrowser=self.browser_name,recorderStarted=self.started)
         if action=="plan":
             return plan(data["job"])
         if action=="save":
             job = data["job"]
             require(not {"enabled","error"} & set(job),"Remove runtime fields.")
-            with store.db() as db:
-                prior = db.execute("SELECT spec FROM jobs WHERE id=?", (job["id"],)).fetchone()
-                require(not prior or data.get("replace")==job["id"],"This ID exists. Choose a different ID.")
-            return store.save(job,enabled=data.get("enabled") is True)
+            replace = data.get("replace")==job["id"]
+            revision = data.get("revision") if replace else None
+            require(not replace or revision, "Reopen the task before saving your edits.")
+            return store.save(job,enabled=data.get("enabled") is True,create_only=not replace,revision=revision)
         if action=="versions":
             with store.db() as db:
                 return [dict(saved=row["saved"],job=json.loads(row["spec"])) for row in db.execute(
@@ -46,8 +54,7 @@ class Studio:
             r.wake.set()
             return store.get(rid)["status"] if rid else "duplicate"
         if action=="enable":
-            with store.db() as db:
-                db.execute("UPDATE jobs SET enabled=? WHERE id=?",(data["enabled"] is True,ident))
+            store.enable(ident, data["enabled"] is True)
             return True
         if action=="revoke":
             with store.db() as db:
@@ -64,6 +71,8 @@ class Studio:
             run = store.get(ident)
             job = json.loads(run["spec"])
             review = ""
+            if any(s["op"]=="sql" for s in job["steps"]):
+                run["sqlDate"] = store.sql_date(run).isoformat()
             if run["status"]=="review" and run["source"] and any(s["op"] in ("sql","python") for s in job["steps"]):
                 source = regular(run["source"])
                 require(source.stat().st_size<=512*1024, "Choose a script under 512 KiB for Studio review.")
@@ -84,8 +93,6 @@ class Studio:
             return True
         if action in ("stop","exit","pause","resume","run"):
             r.command(action)
-            if action=="stop" and self.browser:
-                self.dispatch("record-cancel",{})
             return True
         if action=="startup":
             from .tray import startup
@@ -103,45 +110,70 @@ class Studio:
             return desktop.windows()
         if action=="arm":
             require(r.capture_key,"Ctrl+Alt+F8 is unavailable.")
-            selected = next(w for w in desktop.windows() if w["hwnd"]==data["hwnd"])
+            selected = next((w for w in desktop.windows() if w["hwnd"]==data["hwnd"]),None)
+            require(selected, "The window closed. Refresh the window list and choose again.")
             with r.lock:
-                require(not r.worker,"Finish or stop the current run first.")
+                require(not r.worker and not r.recording and not r.browser_recording,
+                        "Finish the current run or recording first.")
                 r.captures = []
                 r.recording = (selected,data["named"] is True)
                 r.alert = "Capture active. Hover over a control and press Ctrl+Alt+F8."
             return True
         if action=="disarm":
-            r.recording = None
-            r.alert = ""
-            if not r.captures:
+            with r.lock:
+                require(r.recording, "Choose a window and start capture first.")
+                require(not r.capturing.locked(), "Finishing the last capture. Try again in a moment.")
+                captures = r.captures
+                r.recording, r.captures, r.alert = None, [], ""
+            if not captures:
                 return []
-            first = r.captures[0]
-            return [dict(op="desktop",action="focus",app=first["app"],title=first["title"]),*r.captures]
+            first = captures[0]
+            return [dict(op="desktop",action="focus",app=first["app"],title=first["title"]),*captures]
         if action.startswith("record-"):
             with self.lock:
                 if action=="record-open":
-                    require(not self.browser and data["browser"] in ("edge","chrome","chromium"),"Choose a browser or close the active recorder.")
+                    require(data["browser"] in ("edge","chrome","chromium"), "Choose a browser.")
                     origin = web_url(data["url"])
-                    browser = Browser(data["browser"],profile="jobs",origins=[origin]).start()
+                    with r.lock:
+                        require(not r.worker and not r.recording and not r.browser_recording,
+                                "Finish the current run or recording first.")
+                        r.browser_recording = True
                     try:
-                        self.page = browser.new_page()
+                        self.browser = Browser(data["browser"],profile="jobs",origins=[origin]).start()
+                        self.page = self.browser.new_page()
                         self.page.goto(data["url"])
-                        self.browser = browser
+                        self.browser_name = data["browser"]
                     except Exception:
-                        browser.close()
+                        self.close_recorder()
                         raise
                     return True
                 require(self.browser,"Open a browser first.")
                 if action=="record-start":
+                    require(not self.started, "Recording is already active.")
                     self.page.record(extended=True)
+                    self.started = True
                     return True
-                if action in ("record-cancel","record-stop"):
+                if action=="record-stop":
+                    require(self.started, "Start recording before finishing.")
                     try:
-                        return self.page.stop() if action=="record-stop" else None
+                        return self.page.stop()
                     finally:
-                        browser,self.browser = self.browser,None
-                        browser.close()
+                        self.close_recorder()
+                if action=="record-cancel":
+                    self.close_recorder()
+                    return True
         raise ValueError("Unknown action.")
+
+    def close_recorder(self):
+        try:
+            if self.browser:
+                self.browser.close()
+        finally:
+            self.browser = self.page = self.browser_name = None
+            self.started = False
+            with self.runner.lock:
+                self.runner.browser_recording = False
+                self.runner.wake.set()
 
 
 def studio(runner,token):
@@ -183,6 +215,10 @@ def studio(runner,token):
                 require(0<size<=1024**2,"Job too large.")
                 request = json.loads(self.rfile.read(size))
                 response = encode(dict(data=app.dispatch(request["action"],request))).encode()
+            except FileNotFoundError:
+                return self.send(400,b'{"error":"File or folder missing. Check the saved path and local workspace."}')
+            except PermissionError:
+                return self.send(400,b'{"error":"Access denied. Check file permissions and close other programs using the file."}')
             except ValueError as exc:
                 return self.send(400,encode(dict(error=str(exc)[:250])).encode())
             except Exception:

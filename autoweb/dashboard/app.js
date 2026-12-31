@@ -28,7 +28,18 @@ let token=location.hash.slice(1)||sessionStorage.getItem('awRunner');
 if(token)sessionStorage.setItem('awRunner',token);
 history.replaceState(null,'','/');
 document.documentElement.classList.toggle('dark',localStorage.getItem('awTheme')==='dark');
-let state,meta,page='Home',timer,draft,original,undo=[],redo=[],drag,cache='';
+let state,meta,page='Home',timer,draft,original,revision,undo=[],redo=[],drag,cache='';
+let search='',statusFilter='',refreshTicket=0,lastRefresh=0,versions=[];
+let draftStart='',pendingNavigation;
+function hasEdits(){
+  return page==='Builder'&&(pretty(draft)!==draftStart||!!view.querySelector(':invalid'));
+}
+window.addEventListener('beforeunload',event=>{
+  if(hasEdits()||page==='Builder'&&document.activeElement?.dataset.path){
+    event.preventDefault();
+    event.returnValue=true;
+  }
+});
 const views=['Home','Automations','Schedule','Inbox','Templates','Record','Approvals','History','Settings'];
 async function api(action,args={}) {
   const res=await fetch('/api',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,...args})});
@@ -53,40 +64,88 @@ function go(name) {
 }
 function desc(t) {
   const types={watch:'Watch '+t.pattern,after:'After '+jobName(t.job),interval:'Every '+t.minutes+' minutes',manual:'On demand',application:'App opens',startup:'At runner startup',weekdays:t.days?.length?'Selected days':'Weekdays',daily:'Daily'};
-  return types[t.kind]+(t.time?' at '+t.time:'');
+  const label=t.days?.length===7?'Daily':t.days?.length?t.days.map(d=>['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][d]).join(', '):types[t.kind];
+  return label+(t.time?' at '+t.time:'')+(t.window?' · Run window '+t.window:'');
+
 }
 function tile(label,n,ic) {
   return `<div class="tile"><div class="row">${label}${mark(ic)}</div><strong>${n}</strong></div>`;
 }
-function runs(list) {
-  return list.map(r=>`<div class="list">${mark(r.status==='done'?'check':'History')}<div><h3>${e(jobName(r.job))}</h3><small>${date(r.created)} &nbsp; · &nbsp; ${r.step?'Step '+r.step:'Waiting'}${r.message?' · '+e(r.message):''}</small></div>${badge(r.status)}${b('inspect',r.status==='review'?'Review':'Details',r.id,'small')}${r.status==='review'?b('cancel','Reject',r.id,'small danger'):''}</div>`).join('')||empty('No runs here yet.');
+function runSummary(r){
+  const parts=[date(r.created)];
+  if(r.step)parts.push('Step '+r.step);
+  if(r.started&&r.finished)parts.push(Math.max(0,r.finished-r.started).toFixed(1)+' s');
+  if(r.message)parts.push(r.message);
+  else if(r.status==='review')parts.push('Waiting for approval');
+  else if(r.status==='uncertain')parts.push('Check the outcome before retrying');
+  else if(r.status==='queued'){
+    const job=state.jobs.find(j=>j.id===r.job);
+    if(state.paused)parts.push('Queue paused');
+    else if(state.recording||state.recorderBrowser)parts.push('Waiting for recording to finish');
+    else if(state.runs.some(other=>other.job===r.job&&other.status==='uncertain'))parts.push('Check earlier run in Approvals');
+    else if(job?.trigger.window)parts.push('Run window '+job.trigger.window);
+  }
+  return parts.join(' · ');
 }
+function runs(list,placeholder='No runs here yet.') {
+  return list.map(r=>`<div class="list">${mark(r.status==='done'?'check':'History')}<div><h3>${e(jobName(r.job))}</h3><small>${e(runSummary(r))}</small></div>${badge(r.status)}${b('inspect',r.status==='review'?'Review':'Details',r.id,'small')}${r.status==='review'?b('cancel','Reject',r.id,'small danger'):''}</div>`).join('')||empty(placeholder);
+}
+function scheduleText(j){
+  const next=state.schedule[j.id];
+  return desc(j.trigger)+(next?' · Next '+date(next):'');
+}
+function byNext(a,b){return (state.schedule[a.id]??Infinity)-(state.schedule[b.id]??Infinity)}
 function jobList(jobs) {
-  return jobs.map(j=>`<div class="list">${mark(j.trigger.kind==='watch'?'Inbox':'Automations')}<div><h3>${e(j.name)}</h3><small>${e(desc(j.trigger))} · ${j.steps.length} steps${j.enabled?'':' · Disabled'}</small>${j.error?`<p class="callout">${e(j.error)}</p>`:''}</div>${bar(b('edit','Edit',j.id,'small')+b('options','Options',j.id,'small')+(j.enabled?b(j.trigger.kind==='watch'?'run':'queue',j.trigger.kind==='watch'?'Scan':'Run',j.id,'small','play'):b('enable','Enable',j.id,'small')))}</div>`).join('')||empty('Create a task to see it here.','Automations');
+  return jobs.map(j=>{
+    const hold=state.runs.find(r=>r.job===j.id&&r.status==='uncertain');
+    let action=b('queue','Run',j.id,'small','play');
+    if(!j.enabled)action=b('enable','Enable',j.id,'small');
+    else if(hold)action=b('inspect','Verify outcome',hold.id,'small danger');
+    else if(j.trigger.kind==='after')action=b('options','Prerequisite',j.trigger.job,'small');
+    else if(j.trigger.kind==='watch')action=b('run','Scan',j.id,'small','play');
+    return `<div class="list">${mark(j.trigger.kind==='watch'?'Inbox':'Automations')}<div><h3>${e(j.name)}</h3><small>${e(scheduleText(j))} · ${j.steps.length} step${j.steps.length===1?'':'s'}${j.enabled?'':' · Disabled'}</small>${j.error?`<p class="callout">${e(j.error)}</p>`:''}</div>${bar(b('edit','Edit',j.id,'small')+b('options','Options',j.id,'small')+action)}</div>`;
+  }).join('')||empty('Create a task to see it here.','Automations');
+}
+function filterHistory(){
+  const query=search.trim().toLowerCase();
+  const list=state.runs.filter(r=>(!statusFilter||r.status===statusFilter)&&
+    [jobName(r.job),r.job,r.status,r.message].some(x=>x?.toLowerCase().includes(query)));
+  $('#runCount').textContent=list.length+' of '+state.runs.length;
+  $('#runList').innerHTML=runs(list,search||statusFilter?'No matching runs. Change your filters.':'No runs here yet.');
+}
+function historyPanel(){
+  const statuses=['running','queued','review','uncertain','failed','done','cancelled','expired','resolved'];
+  return title('History','Active runs and the 300 most recent finished runs. Open Details for a receipt.')+
+    `<section class="panel section"><div class="filters">
+    <input type="search" id="historySearch" aria-label="Search runs" placeholder="Search tasks and messages" value="${e(search)}">
+    <select id="historyStatus" aria-label="Run status"><option value="">All statuses</option>${statuses.map(k=>`<option value="${k}" ${statusFilter===k?'selected':''}>${k}</option>`).join('')}</select>
+    <small id="runCount" aria-live="polite"></small></div><div id="runList"></div></section>`;
 }
 function cards(list) {
   return list.map(j=>`<div class="card">${mark(j.trigger.kind==='watch'?'Inbox':j.trigger.kind==='manual'?'report':'Schedule')}<h3>${e(j.name)}</h3><p>${e(j.steps.map(s=>meta.actions[s.op].label).join(' → '))}</p><small>${e(desc(j.trigger))}</small>${b('template','Use template',j.id,'','arrow')}</div>`).join('');
 }
 function dashboard(){
-  const today=state.runs.filter(r=>new Date(r.created*1000).toDateString()===new Date().toDateString());
   const count=s=>state.runs.filter(r=>s.includes(r.status)).length;
   const first=state.jobs.length===0;
-  const stats=tile('Completed today',today.filter(r=>r.status==='done').length,'check')+tile('In queue',count(['queued','running']),'clock')+tile('Needs review',count(['review','uncertain']),'Approvals')+tile('Active jobs',state.jobs.filter(j=>j.enabled).length,'Automations');
+  const stats=tile('Completed today',state.completedToday,'check')+tile('In queue',count(['queued','running']),'clock')+tile('Needs review',count(['review','uncertain']),'Approvals')+tile('Active jobs',state.jobs.filter(j=>j.enabled).length,'Automations');
   return title('Overview','Your automations and recent activity on this computer.',b('nav','Record task','Record','','Record'))+
     `<div class="stats">${stats}</div>`+
     (first?`<section class="welcome"><div><span class="eyebrow">Quick start &nbsp; / &nbsp; 1 minute</span><h2>Make your first report</h2><p>Turn three sample rows into an Excel workbook. No accounts or files needed.</p></div>${b('demo','Run sample','','primary','play')}</section>`:'')+
     `<div class="columns section"><section class="panel"><div class="row"><h2>Recent runs</h2>${b('nav','View history','History','small quiet','arrow')}</div>${runs(state.runs.slice(0,5))}</section>
-    <section class="panel"><div class="row"><h2>Schedule</h2>${b('nav','Manage','Schedule','small quiet')}</div>${state.jobs.filter(j=>j.enabled&&j.trigger.kind!=='manual').slice(0,4).map(j=>`<div class="list">${mark('clock')}<div><h3>${e(j.name)}</h3><small>${e(desc(j.trigger))}</small></div></div>`).join('')||empty('Your scheduled tasks will appear here.','Schedule')}</section></div>
+    <section class="panel"><div class="row"><h2>Schedule</h2>${b('nav','Manage','Schedule','small quiet')}</div>${state.jobs.filter(j=>j.enabled&&j.trigger.kind!=='manual').sort(byNext).slice(0,4).map(j=>`<div class="list">${mark('clock')}<div><h3>${e(j.name)}</h3><small>${e(scheduleText(j))}</small></div></div>`).join('')||empty('Your scheduled tasks will appear here.','Schedule')}</section></div>
     <div class="row section"><h2>Start from a template</h2>${b('nav','All templates','Templates','quiet small','arrow')}</div><div class="grid section">${cards(meta.templates.slice(1,4))}</div>`;
 }
-function render(){
+function header(){
   $('#nav').innerHTML=views.map((k,i)=>(['Workspace','','','','Build','','Activity','',''].at(i)?`<small>${['Workspace','','','','Build','','Activity'][i]}</small>`:'')+
     b('nav',k,k,page===k?'active':'',k)).join('');
   $('#crumb').textContent='Studio   /   '+page;
-  $('#controls').innerHTML=b('theme','Theme','','small quiet','moon')+b('stop','Stop all','','small danger','stop')+b('new','New task','','primary','plus');
+  $('#controls').innerHTML=b(state.paused?'resume':'pause',state.paused?'Resume':'Pause','','small compact')+b('theme','Theme','','small quiet','moon')+b('stop','Stop all','','small danger','stop')+b('new','New task','','primary','plus');
   $('#runner').innerHTML=badge(state.paused?'queued':'running',state.paused?'Queue paused':'Runner online')+
     `<p>Local workspace · ${e(meta.version)}</p>`+b(state.paused?'resume':'pause',state.paused?'Resume':'Pause queue','','small',state.paused?'play':'pause');
-  const tips=(state.paused?'Queue paused. Resume to start waiting jobs. ':!state.interactive?'Waiting for an unlocked session. ':'')+state.alert;
+}
+function render(){
+  header();
+  const tips=(state.paused?'Queue paused. Resume to start waiting jobs. ':state.recorderBrowser?'Browser recorder open. Finish or cancel in Record to start waiting jobs. ':!state.interactive?'Waiting for an unlocked session. ':'')+state.alert;
   if(page==='Builder')return build();
   if(page==='Record')return recorder();
   let html='';
@@ -94,13 +153,15 @@ function render(){
   if(page==='Templates')html=title('Templates','Start with an example. Review its settings before enabling it.')+`<div class="grid section">${cards(meta.templates)}</div>`;
   if(['Automations','Schedule','Inbox'].includes(page)){
     const list=state.jobs.filter(j=>page==='Automations'||(page==='Inbox'?j.trigger.kind==='watch':j.trigger.kind!=='manual'));
+    if(page==='Schedule')list.sort(byNext);
     html=title(page,({Inbox:'Drop completed files in your watched folders. Originals stay in place.',Schedule:'Local time on this computer. One job runs at a time.',Automations:'Run, edit and manage your saved tasks.'})[page],
       page==='Inbox'?b('run','Scan now')+b('folder','Open inbox'):b('import','Import job')+b('nav','Templates','Templates'))+
       `<div class="panel section">${jobList(list)}</div>`;
     if(page==='Inbox')html+=`<div class="panel section"><h2>Default inbox</h2><pre>${e(state.root)}/Inbox</pre>${list.map(j=>`<p>${e(j.trigger.folder)} · ${e(j.trigger.pattern)}</p>`).join('')}</div>`;
   }
-  if(page==='History'||page==='Approvals')html=title(page,page==='History'?'Latest 300 runs. Select Details to inspect a receipt.':'Review the exact inputs and verify uncertain actions before repeating them.')+
-    `<section class="panel section">${runs(state.runs.filter(r=>page==='History'||['review','uncertain'].includes(r.status)))}</section>`;
+  if(page==='History')html=historyPanel();
+  if(page==='Approvals')html=title(page,'Review inputs and verify uncertain actions before repeating them.')+
+    `<section class="panel section">${runs(state.runs.filter(r=>['review','uncertain'].includes(r.status)),'All caught up. No runs need review.')}</section>`;
   if(page==='Settings'){
     const c=meta.capabilities;
     html=title('Settings','Your data and approvals stay on this computer.')+`<section class="panel section"><h2>Local workspace</h2><pre>${e(state.root)}</pre><p>Python ${e(c.python)} · Node ${e(c.node||'unavailable')} · Browsers ${e(c.browsers.join(', ')||'unavailable')}</p><p>${c.windows?(state.hotkey?'Emergency stop available with Ctrl+Alt+F10':'Emergency hotkey unavailable. Desktop jobs are blocked.'):'Windows desktop actions require Windows 11.'}</p>
@@ -108,6 +169,7 @@ function render(){
     <div class="section">${bar(b('theme','Switch theme')+b('prune','Clean history')+b('diagnostics','Export diagnostics')+b('exit','Exit runner','','danger'))}</div></section>`;
   }
   view.innerHTML=(tips?`<div class="callout">${e(tips)}</div>`:'')+html;
+  if(page==='History')filterHistory();
 }
 
 const labels={allowedColumns:'Permitted report columns, comma separated',skip:'Steps to skip',name:'Name',id:'Job ID',source:'Source file',kind:'Start this task',time:'Time',days:'Days (Mon = 0)',minutes:'Every N minutes',window:'Time window (09:00-17:00)',job:'After this task',catchup:'Catch up once after sleep',priority:'Priority (0–10)',expires:'Expire after minutes (0 = never)',timeout:'Time limit in seconds',control:'Control name or #automationId',folder:'Folder',pattern:'File pattern',app:'Full application path',title:'Exact window title',url:'Approved website URL',each:'Export each SELECT',create:'Allow reviewed CREATE TABLE AS',required:'Required columns, comma separated',key:'ID column',css:'CSS selector',file:'Second file',sheet:'Worksheet',minimum:'Minimum rows',expected:'Exact row count',nameOutput:'Report filename',args:'Arguments as a JSON list',flow:'Browser steps (JSON)',inputs:'Input values (JSON)',approvals:'Approved action names (JSON list)'};
@@ -115,16 +177,21 @@ const numeric=['minutes','priority','expires','timeout','minimum','expected','x'
 const objects=['flow','args','inputs','approvals','columns','days'];
 const triggerNames={manual:'When I click Run',watch:'When a file arrives or changes',daily:'Every day',weekdays:'On weekdays',interval:'Every few minutes',startup:'When AutoWeb starts',after:'After another task succeeds',application:'When an app opens'};
 function field(path,k,v,choices){
-  const title=labels[k]||k.replace(/[A-Z]/g,m=>' '+m.toLowerCase()).replace(/^./,m=>m.toUpperCase());
+  const title=(path.includes('.flow.')&&k==='key'?'Key to press':labels[k])||k.replace(/[A-Z]/g,m=>' '+m.toLowerCase()).replace(/^./,m=>m.toUpperCase());
   const attr=`data-path="${e(path)}"`,val=objects.includes(k)&&v!=null?pretty(v):v;
+  if(k==='days'){
+    const days=v||(draft.trigger.kind==='weekdays'?[0,1,2,3,4]:[0,1,2,3,4,5,6]);
+    return `<fieldset class="week"><legend>Run on</legend>${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((name,i)=>
+      `<label><input type="checkbox" data-day="${i}" ${days.includes(i)?'checked':''}>${name}</label>`).join('')}</fieldset>`;
+  }
   if(k==='catchup'&&v==null)v=true;
   if(['catchup','descending','create','each'].includes(k))return `<label><input ${attr} type="checkbox" ${v?'checked':''}>${title}</label>`;
-  const opts=choices||({browser:meta.capabilities.browsers.length?[...new Set([...meta.capabilities.browsers,'edge','chrome'])]:['edge','chrome'],kind:meta.triggers,action:meta.desktop,limit:meta.limits,operator:['+','-','*','/'],job:state.jobs.map(j=>j.id)})[k];
+  const opts=choices||({browser:meta.capabilities.browsers.length?[...new Set([...meta.capabilities.browsers,'edge','chrome'])]:['edge','chrome'],kind:meta.triggers,action:meta.desktop,limit:meta.limits,operator:['+','-','*','/'],job:state.jobs.filter(j=>j.id!==draft?.id).map(j=>j.id)})[k];
   let input;
   if(opts)input=`<select ${attr}>${v==null?'<option value="">Choose…</option>':''}${opts.map(o=>`<option value="${e(o)}" ${v===o?'selected':''}>${e(k==='kind'?triggerNames[o]:k==='job'?jobName(o):o)}</option>`).join('')}</select>`;
   else if(objects.includes(k)||k==='message')input=`<textarea ${attr} spellcheck="false">${e(val)}</textarea>`;
   else input=`<input ${attr} type="${numeric.includes(k)?'number':k==='time'?'time':'text'}" value="${e(val)}" autocomplete="off">`;
-  if(meta.capabilities.windows&&['source','folder','file','app'].includes(k)){
+  if(meta.capabilities.windows&&['source','folder','file','app'].includes(k)&&!path.includes('.flow.')){
     input+=b('choose','Browse…',path,'quiet small');
   }
   return `<label>${title}${input}</label>`;
@@ -132,13 +199,29 @@ function field(path,k,v,choices){
 const fields=(path,obj,keys)=>`<div class="fields">${keys.split(' ').filter(Boolean).map(k=>field(path+k,k,obj[k])).join('')}</div>`;
 function edit(job,replace=false){
   original=replace?job.id:null;
+  revision=replace?state.revisions[job.id]:null;
   draft=clean(job);
+  draftStart=replace?pretty(clean(state.jobs.find(j=>j.id===original))):'';
+
   undo=[];redo=[];
   go('Builder');
 }
+function actionFields(s,i,def){
+  if(s.op==='web'&&Array.isArray(s.flow?.steps))return webFields(s,i);
+  const p='steps.'+i+'.';
+  if(s.op!=='desktop')return fields(p,s,def.fields.join(' '));
+  const point='x y width height dpi';
+  const extra={wait:'control',invoke:'control',fill:'control value',move:'x y width height',
+    click:point,double:point,drag:point+' endX endY',scroll:point+' value'};
+  let html=fields(p,s,'action app'+(s.action==='launch'?'':' title')+' '+(extra[s.action]||''));
+  if(s.action==='shortcut')html+=field(p+'value','value',s.value,['Ctrl+C','Ctrl+V','Ctrl+A','Ctrl+S','Ctrl+O','Enter','Tab','Escape','Down','Up']);
+  if(s.action==='wait')html+='<p>Wait up to 15 seconds for the window and optional control.</p>';
+  if(s.action==='scroll')html+='<p>Use 120 to scroll up one notch or −120 to scroll down.</p>';
+  return html;
+}
 function build(){
   const t=draft.trigger;
-  const extra={watch:'folder pattern',interval:'minutes catchup',daily:'time catchup',weekdays:'time days catchup',application:'app',after:'job'}[t.kind]||'';
+  const extra={watch:'folder pattern',interval:'minutes catchup',daily:'time days catchup',weekdays:'time days catchup',application:'app',after:'job'}[t.kind]||'';
   view.innerHTML=title(original?'Edit task':'New task','Choose a trigger, add steps and preview the plan.',b('undo','Undo')+b('redo','Redo')+b('plan','Preview')+b('save','Save task','','primary','check'))+
   `<div class="columns section"><div><section class="panel"><h2>1 &nbsp; Task setup</h2>${fields('',draft,'name id')}${fields('trigger.',t,'kind '+extra)}
   ${!['watch','after'].includes(t.kind)?field('source','source',draft.source):''}
@@ -148,7 +231,7 @@ function build(){
     const def=meta.actions[s.op];
     return `<details draggable="true" data-step="${i}" ${i===draft.steps.length-1?'open':''}><summary><span class="mark">${String(i+1).padStart(2,'0')}</span>${e(def.label)}</summary>
     ${def.review?'<p class="callout">Review required before the first live run.</p>':''}
-    ${s.op==='web'&&s.flow?.steps?webFields(s,i):fields('steps.'+i+'.',s,def.fields.join(' '))}
+    ${actionFields(s,i,def)}
     ${s.op==='sql'?'<p>Leave URL empty to use your existing SQL Lab configuration. Optional database, catalog and schema checks require an exact match.</p>':''}
     ${s.op==='python'?'<p>Python runs with your account permissions. Only approve code you have reviewed.</p>':''}
     ${bar(b('up','Move up',i,'small')+b('down','Move down',i,'small')+b('duplicate','Duplicate',i,'small')+b('remove','Remove',i,'small danger'))}</details>`;
@@ -178,10 +261,17 @@ view.addEventListener('drop',ev=>{
   drag=null;
 });
 view.addEventListener('input',ev=>{
+  if(ev.target.id==='historySearch'){search=ev.target.value;filterHistory()}
   if(ev.target.id==='search')for(const el of document.querySelectorAll('.add'))el.classList.toggle('hidden',!el.textContent.toLowerCase().includes(ev.target.value.toLowerCase()));
 });
 view.addEventListener('change',ev=>{
   const el=ev.target;
+  if(el.id==='historyStatus'){statusFilter=el.value;filterHistory()}
+  if(el.dataset.day!==undefined){
+    const days=Array.from(view.querySelectorAll('[data-day]:checked'),item=>+item.dataset.day);
+    if(!days.length){el.checked=true;return toast('Choose at least one day.')}
+    change(()=>{draft.trigger.days=days});return;
+  }
   if(!el.dataset.path)return;
   const parts=el.dataset.path.split('.'),k=parts.pop(),obj=parts.reduce((a,k)=>a[k],draft);
   let v=el.type==='checkbox'?el.checked:el.value;
@@ -189,9 +279,15 @@ view.addEventListener('change',ev=>{
   if(objects.includes(k)&&v){
     try{v=JSON.parse(v)}catch{el.setCustomValidity('Check this JSON field.');el.reportValidity();return}
   }
+  if(k==='flow'&&(!Array.isArray(v?.steps)||!v.steps.every(step=>typeof step?.action==='string'))){
+    el.setCustomValidity('Use a workflow object with a steps array and an action in each step.');el.reportValidity();return;
+  }
   el.setCustomValidity('');
   change(()=>{
     if(v==='')delete obj[k];else obj[k]=v;
+    if(k==='action'&&obj.op==='desktop'){
+      for(const key of Object.keys(obj))if(!['op','action','app','title'].includes(key))delete obj[key];
+    }
     if(k==='kind'){
       draft.trigger={kind:v,...({watch:{folder:'Inbox',pattern:'*.csv'},interval:{minutes:60},daily:{time:'09:00'},weekdays:{time:'09:00'}}[v]||{})};
       if(['watch','after'].includes(v))delete draft.source;
@@ -202,6 +298,11 @@ view.addEventListener('change',ev=>{
     }
   });
   if(k==='kind')build();
+  if(k==='flow'||(k==='action'&&obj.op==='desktop')){build();openStep(+parts[1])}
+  else if(parts[2]==='flow'){
+    const advanced=$('[data-path="steps.'+parts[1]+'.flow"]');
+    if(advanced?.validity.valid)advanced.value=pretty(draft.steps[parts[1]].flow);
+  }
 });
 
 function recorder(){
@@ -211,6 +312,24 @@ function recorder(){
     ${bar(b('record-open','Open website')+b('record-start','Start recording','','primary')+b('record-stop','Finish')+b('record-cancel','Cancel'))}<p id="recmsg"></p></section>
     <section class="panel"><h2>Windows recorder</h2><p>Choose a window. Hover over each control and press Ctrl+Alt+F8 to capture it. No typing is recorded.</p>
     ${meta.capabilities.windows?b('windows','List windows')+'<div id="windowList"></div><p id="captureInfo"></p>'+b('disarm','Finish and edit'):'<p>Available on Windows 11.</p>'}</section></div>`;
+  updateRecorder();
+}
+function updateRecorder(){
+  if(!$('#record-url'))return;
+  const {recording,recorderBrowser:browser,recorderStarted:started}=state;
+  const busy=Boolean(recording||browser||state.runs.some(r=>r.status==='running'));
+  if(browser)$('#record-browser').value=browser;
+  $('#record-browser').disabled=$('#record-url').disabled=!!browser;
+  const rules={'record-open':busy,'record-start':!browser||started,'record-stop':!started,'record-cancel':!browser,
+    windows:busy,arm:busy,disarm:!recording};
+  for(const [cmd,disabled] of Object.entries(rules)){
+    const el=$('[data-cmd="'+cmd+'"]');
+    if(el)el.disabled=disabled||el.hasAttribute('aria-busy');
+  }
+  $('#recmsg').textContent=started?'Recording. Perform the steps, then choose Finish.':
+    browser?'Finish signing in, then start recording. Waiting jobs resume when you finish or cancel.':
+    busy?'Finish the current run or capture first.':'';
+  if($('#captureInfo'))$('#captureInfo').textContent=state.alert;
 }
 function download(name,text){
   const a=document.createElement('a');
@@ -234,6 +353,7 @@ async function inspect(id){
   const approval=run.status==='review', uncertain=run.status==='uncertain';
   const warning=approval?'Review every action and the exact file. Python can act with your full account permissions. Delivery may share data externally. Only approve authorized work.':uncertain?'Check the application and verify the outcome before clearing this hold. Resolving does not repeat the action.':'';
   popup(job.name,`<p>${date(run.created)} · ${e(run.status)} · Step ${run.step}</p><p>${e(run.message)}</p>${warning?`<div class="callout">${warning}</div>`:''}
+    ${run.sqlDate?'<p>SQL date for {{today}} is '+e(run.sqlDate)+'. Retries keep this date.</p>':''}
     ${run.source?`<pre>${e(run.source)}\nSHA-256  ${e(run.sha)}</pre>`:''}${review?`<pre>${e(review)}</pre>`:''}
     ${run.output?`<pre>${e(run.output)}</pre>`:''}<div id="timeline"></div><details ${approval?'open':''}><summary>Job definition</summary><pre>${e(pretty(job))}</pre></details>`,
     (approval?b('decide','Approve once','once','primary')+b('decide','Trust exact revision','always'):'')+
@@ -248,13 +368,32 @@ async function inspect(id){
 async function click(cmd,id){
   const j=state.jobs.find(j=>j.id===id);
   const n=Number(id);
+  if(['nav','new'].includes(cmd)&&hasEdits()){
+    pendingNavigation={cmd,id};
+    return popup('Discard your draft?','<p>Save this task first if you want to keep your changes.</p>',
+      b('close','Keep editing','','primary')+b('discard','Discard changes','','danger'));
+  }
   switch(cmd){
+    case 'discard':
+      modal.close();
+      if(pendingNavigation.cmd==='new'){
+        go('Automations');
+        return wizard();
+      }
+      return go(pendingNavigation.id);
     case 'nav':return go(id);
     case 'theme':localStorage.setItem('awTheme',document.documentElement.classList.toggle('dark')?'dark':'light');return;
     case 'new':return wizard();
     case 'blank':modal.close();return newJob();
     case 'guided':modal.close();return go(id);
-    case 'template':modal.close();return edit(meta.templates.find(j=>j.id===id));
+    case 'template':{
+      modal.close();
+      const job=structuredClone(meta.templates.find(j=>j.id===id));
+      let index=1;
+      while(state.jobs.some(j=>j.id===job.id))job.id=id+'-'+(++index);
+      if(index>1)job.name+=' '+index;
+      return edit(job);
+    }
     case 'edit':return edit(j,true);
     case 'close':return modal.close();
     case 'add':change(()=>draft.steps.push({op:id,...({web:{browser:'edge',flow:{version:2,url:'',steps:[]},inputs:{},approvals:['recorded']},sql:{browser:'edge',limit:10},delay:{seconds:1},export:{name:'report.xlsx'},validate:{minimum:1},python:{args:[]}}[id]||{})}));build();[...document.querySelectorAll('[data-step]')].at(-1).scrollIntoView({block:'center'});return;
@@ -289,7 +428,7 @@ async function click(cmd,id){
         <p>No actions executed. A preview checks the definition, not live controls or query results.</p>`,
         cmd==='save'?b('commit','Save disabled','off')+b('commit','Save and enable','on','primary'):'');
     }
-    case 'commit':await api('save',{job:draft,replace:original,enabled:id==='on'});modal.close();page='Automations';toast('Task saved');break;
+    case 'commit':await api('save',{job:draft,replace:original,revision,enabled:id==='on'});modal.close();page='Automations';toast('Task saved');break;
     case 'demo':{
       const job=meta.templates[0];
       await api('save',{job,enabled:true});
@@ -299,13 +438,14 @@ async function click(cmd,id){
     case 'cancel':await api('cancel',{id});break;
     case 'decide':await api('review',{id:inspected.id,token:inspected.approval,decision:id});modal.close();break;
     case 'options':{
-      const versions=await api('versions',{id});
+      versions=await api('versions',{id});
       return popup(j.name,`<p>${e(desc(j.trigger))}</p>${bar(b(j.enabled?'disable':'enable',j.enabled?'Disable':'Enable',id)+b('revoke','Revoke trust',id)+b('clone','Duplicate',id))}<h3 class="section">Export</h3><p>Definitions may contain local paths and private values. Keep them on approved storage.</p>${bar(['JSON','Python','JavaScript'].map(k=>b('export'+k,k,id)).join(''))}
         <h3 class="section">Versions</h3>${versions.map((v,i)=>`<div class="list">${date(v.saved)} ${b('restore','Open revision',id+':'+i,'small')}</div>`).join('')}`);
     }
     case 'restore':{
       const [key,i]=id.split(':');
-      const versions=await api('versions',{id:key});modal.close();return edit(versions[i].job,true);
+      if(versions[i]?.job.id!==key)throw Error('Reopen task options.');
+      modal.close();return edit(versions[i].job,true);
     }
     case 'clone':modal.close();return edit({...j,id:'',name:j.name+' copy'});
     case 'exportJSON':return download(id+'.job.json',pretty(clean(j)));
@@ -336,21 +476,21 @@ async function click(cmd,id){
     case 'startup':meta.capabilities.startup=await api(cmd,{enabled:!meta.capabilities.startup});break;
     case 'exit':await api('exit');clearInterval(poll);document.body.textContent='Runner stopped. You may close this tab.';return;
     case 'record-open':case 'record-start':case 'record-stop':case 'record-cancel':{
-      const browser=$('#record-browser').value;
+      const browser=state.recorderBrowser||$('#record-browser').value;
       const result=await api(cmd,{browser,url:$('#record-url').value});
       if(cmd==='record-stop'){
         const writes=['fill','press','click','download','check','uncheck','select'];
         for(const step of result.steps)if(writes.includes(step.action))step.approval='recorded';
         return newJob([{op:'web',flow:result,browser,inputs:{},approvals:['recorded']}]);
       }
-      $('#recmsg').textContent=cmd==='record-start'?'Recording. Return to the selected window.':cmd==='record-open'?'Complete sign-in, then click Start recording.':'Recording cancelled.';
-      return;
+      if(cmd==='record-cancel')toast('Recording cancelled.');
+      break;
     }
     case 'windows':{
       const items=await api(cmd);
       $('#windowList').innerHTML=`<select id="window">${items.map(w=>`<option value="${w.hwnd}">${e(w.title)} — ${e(w.app)}</option>`).join('')}</select><label><input id="named" type="checkbox" checked>Named controls only</label>${b('arm','Start capture')}`;return;
     }
-    case 'arm':await api('arm',{hwnd:+$('#window').value,named:$('#named').checked});return toast('Capture armed. Press Ctrl+Alt+F8 on each target.');
+    case 'arm':if(!$('#window')?.value)throw Error('Choose a window to capture.');await api('arm',{hwnd:+$('#window').value,named:$('#named').checked});toast('Capture armed. Press Ctrl+Alt+F8 on each target.');break;
     case 'disarm':return newJob(await api(cmd));
     case 'run':case 'stop':case 'pause':case 'resume':await api(cmd);toast(cmd==='stop'?'Queue paused. Check interrupted operations.':'Runner updated');break;
   }
@@ -360,18 +500,31 @@ document.addEventListener('click',async ev=>{
   const button=ev.target.closest('button[data-cmd]');
   if(!button)return;
   button.disabled=true;
+  button.setAttribute('aria-busy','true');
   try{await click(button.dataset.cmd,button.dataset.id)}
   catch(err){if(modal.open)$('#poperror').textContent=err.message;else toast(err.message)}
-  finally{button.disabled=false}
+  finally{
+    button.removeAttribute('aria-busy');
+    button.disabled=false;
+    if(page==='Record')updateRecorder();
+  }
 });
 async function refresh(force=false){
-  state=await api('state');
+  const ticket=++refreshTicket;
+  const updated=await api('state');
+  if(ticket<lastRefresh)return;
+  lastRefresh=ticket;
+  state=updated;
   const next=JSON.stringify(state);
-  if(page==='Record'&&$('#captureInfo'))$('#captureInfo').textContent=state.alert;
-  if(force&&['Record','Builder'].includes(page)){
-    if(page==='Builder')render();
-    else if(!$('#record-url'))render();
-  }else if(force||(next!==cache&&!['Builder','Record'].includes(page)))render();
+  if(force||next!==cache){
+    if(['Builder','Record'].includes(page)){
+      header();
+      if(page==='Record')updateRecorder();
+    }else if(page==='History'&&$('#historySearch')&&!force){
+      header();
+      filterHistory();
+    }else render();
+  }
   cache=next;
 }
 let poll;

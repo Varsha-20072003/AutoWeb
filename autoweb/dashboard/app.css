@@ -81,3 +81,22 @@ dialog .bar{margin-top:18px}
 #toast:empty,.hidden{display:none}
 @media(max-width:1090px){aside{width:190px}.body{margin-left:190px}.stats,.grid{grid-template-columns:1fr 1fr}.columns{grid-template-columns:1fr}.sticky{position:static}.tile,.panel{padding:16px}}
 @media(max-width:760px){aside{position:static;width:auto;padding:0 12px 10px}.brand{height:56px}nav{display:flex;overflow:auto}nav button{white-space:nowrap;width:auto}nav small,.spacer,#runner,#crumb{display:none}.body{margin:0}header{padding:9px 4%}main{padding-top:20px}.grid,.fields{grid-template-columns:1fr}.stats{gap:8px}.tile{padding:12px}.row{gap:8px}h1{font-size:24px}.tile .mark{display:none}}
+
+.filters{display:grid;grid-template-columns:minmax(10rem,1fr) minmax(9rem,14rem) auto;align-items:center;gap:12px;margin-bottom:16px}
+.filters input,.filters select{margin:0}
+button:disabled{cursor:default;opacity:.55}
+button[aria-busy]{cursor:progress}
+#controls .compact{display:none}
+@media(max-width:760px){
+  #controls .compact{display:inline-flex}
+  #controls{flex-wrap:wrap;gap:6px}
+  #controls button{padding:8px}
+  .filters{grid-template-columns:1fr 1fr}
+  .filters input{grid-column:1 / -1}
+  #toast{left:16px;right:16px}
+}
+
+.week{grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:8px 14px;padding:8px 0;border:0;margin:0;min-width:0}
+.week legend{font-size:13px;color:var(--mute)}
+.week label{display:flex;align-items:center;cursor:pointer}
+.list h3,.row h1{overflow-wrap:anywhere}

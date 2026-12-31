@@ -99,6 +99,8 @@ def site(value):
             and not any(c in value for c in "\\?#") and not any(c.isspace() for c in value)
             and re.search(r"/(?:sqllab|sql-lab)/?$", parsed.path, re.I)):
         raise ValueError("Use a clean approved HTTPS SQL Lab page without credentials, parameters or fragments.")
+    if parsed.port == 0:
+        raise ValueError("Choose a valid SQL Lab port.")
     return value.rstrip("/") + "/"
 
 
@@ -131,6 +133,10 @@ def _lock(path):
         except OSError as exc:
             raise ValueError("This SQL script is already running or cannot be locked.") from exc
         yield
+
+
+class CreateNotApproved(ValueError):
+    """Raised before any stage is submitted if CREATE lacks permission."""
 
 
 class Journal:
@@ -183,15 +189,25 @@ class Journal:
 
 
 def run_script(path, limit=10, output=None, *, url=None, browser="edge", allow_create=False,
-               timeout=900, plan=False, completed=(), retry=None, each=False, context=None):
+               timeout=900, plan=False, completed=(), retry=None, each=False, context=None, expected_steps=None):
     """Run ordered stages in the dedicated browser profile. Export the final SELECT or all SELECTs with each=True."""
     path = Path(path).resolve()
     steps = parse_script(path.read_text(encoding="utf-8-sig"))
+    if expected_steps is not None and steps != expected_steps:
+        raise ValueError("The reviewed SQL changed. No statements were submitted.")
+    if type(each) is not bool:
+        raise ValueError("Choose True or False for per-statement export.")
+    if context is not None and (not isinstance(context,dict) or not set(context) <= {"database","catalog","schema"}
+                                or not all(isinstance(v,str) and v.strip() for v in context.values())):
+        raise ValueError("Choose a valid SQL Lab context.")
     creates = any(s["kind"] == "create" for s in steps)
     if plan:
         for step in steps:
             print(f"Stage {step['number']}  {step['kind'].upper()}")
-        print("Final CSV" if steps[-1]["kind"] == "select" else "No final CSV")
+        if each:
+            print("Numbered CSV exports", sum(step["kind"] == "select" for step in steps))
+        else:
+            print("Final CSV" if steps[-1]["kind"] == "select" else "No final CSV")
         return
     if not url:
         if not CONFIG.is_file():
@@ -215,7 +231,7 @@ def run_script(path, limit=10, output=None, *, url=None, browser="edge", allow_c
         journal.require_ready()
         todo = [s for s in steps if s["number"] not in journal.data["completed"]]
         if any(s["kind"] == "create" for s in todo) and allow_create is not True:
-            raise ValueError("Review --plan and add --allow-create only for approved CREATE TABLE AS stages.")
+            raise CreateNotApproved("Review --plan and add --allow-create only for approved CREATE TABLE AS stages.")
         if len(todo) != len(steps):
             print("Skipping verified CREATE stages", *journal.data["completed"], flush=True)
         if not todo:

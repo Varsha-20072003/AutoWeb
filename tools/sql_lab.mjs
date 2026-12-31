@@ -98,14 +98,13 @@ function editorSession(origin) {
       for (const el of document.querySelectorAll('a[href]')) oldExports.add(el.href);
       return true;
     }
-    if (op==='context') {
-      return Object.entries(value).every(([key,expected])=>{
-        if (!['database','catalog','schema'].includes(key)) return false;
-        const region=one(all(document,'[data-test="'+key+'-select"],[data-test="'+key+'"]'));
-        const field=region && one(all(region,'.ant-select-selection-item'));
-        return field && label(field)===expected;
-      });
-    }
+    const matchesContext=context=>Object.entries(context || {}).every(([key,expected])=>{
+      if (!['database','catalog','schema'].includes(key)) return false;
+      const region=one(all(document,'[data-test="'+key+'-select"],[data-test="'+key+'"]'));
+      const field=region && one(all(region,'.ant-select-selection-item'));
+      return field && label(field)===expected;
+    });
+    if (op==='context') return matchesContext(value);
     if (op==='new') {
       if (!v || v.panel!==before.panel || v.ace!==before.ace) return fail('tab');
       const add=addControl(v);
@@ -214,6 +213,7 @@ function editorSession(origin) {
       const run=one(buttons.filter(el=>/^run (?:selection|selected(?: query| text| sql)?)$/i.test(label(el))));
       if (!enabled(run)) return null;
       if (op==='run') {
+        if (!matchesContext(value)) return fail('context');
         // Check and dispatch together. Never fall back to plain Run.
         if (stage) {
           stage.success=icon('check');
@@ -268,6 +268,7 @@ function editorSession(origin) {
 }
 
 const reasons={
+  context:'Database, catalog or schema changed before Run. Check your SQL Lab profile.',
   busy:'The editor is busy or has no verified active query tab.',
   dialog:'A site dialog is open. Review it in SQL Lab before trying again.',
   site:'The SQL Lab site or login changed.', new:'Could not isolate the SQL Lab + button. Try interactive mode and choose m.',
@@ -308,7 +309,7 @@ export async function runPage(page,job,ask,say=console.error,checkpoint) {
       objectId:result.objectId, functionDeclaration:'function(op,v){return this(op,v)}',
       arguments:[{value:op},{value}],returnByValue:true
     });
-    const state=response.result.value;
+    const state=response.result?.value;
     requireThat(!response.exceptionDetails && state!==undefined,'The editor changed or does not support this action.');
     if (state?.fail) throw new Stop(reasons[state.fail] || reasons.site);
     return state;
@@ -343,7 +344,7 @@ export async function runPage(page,job,ask,say=console.error,checkpoint) {
           await waitFor(()=>action('ready'),6000,reasons.selection);
           if (kind==='create') await checkpoint(number,'pending');
           attempted=true;
-          requireThat(await action('run'),reasons.selection);
+          requireThat(await action('run',job.context),reasons.selection);
           const result=await waitFor(()=>action('result'),timeout,'No fresh success signal. Check Query history.');
           if (kind==='create') await checkpoint(number,'done');
           attempted=false;
@@ -384,7 +385,7 @@ export async function runPage(page,job,ask,say=console.error,checkpoint) {
     if (!job.yes) requireThat(await ask('Review SQL, database, catalog and schema in the new tab. Type run to submit once, Enter to cancel.')==='run','Cancelled before Run.');
     requireThat(await action('ready'),reasons.selection);
     attempted=true;
-    requireThat(await action('run'),reasons.selection);
+    requireThat(await action('run',job.context),reasons.selection);
     say('Submitted once. Waiting for a new Download to CSV link in Results.');
     const file=await waitFor(()=>action('result'),timeout,'No verified CSV appeared. Check Results, empty rows and export permission.');
     await page.download(page.locator(file.selector),'result.csv',{timeout,expectedUrl:file.url});
@@ -501,6 +502,9 @@ async function main() {
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   main().catch(error=>{
+    // Only static diagnostics cross into History. Never forward page text or SQL.
+    if (error instanceof Stop && Object.values(reasons).includes(error.message))
+      console.log(JSON.stringify({diagnostic:error.message}));
     console.error(error instanceof Stop ? error.message :
       'Browser or download failed. Check the active SQL Lab page, site permissions and download settings.');
     process.exitCode=1;

@@ -7,8 +7,13 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-python -m autoweb start --tray %1
+if /I "%~1"=="--background" (
+  python -m autoweb start --tray --background
+) else (
+  python -m autoweb start --tray
+)
 if errorlevel 1 (
   echo AutoWeb could not start. Check the message above.
   pause
+  exit /b 1
 )

@@ -80,11 +80,21 @@ def filename(name):
 
 
 def web_url(value):
+    require(isinstance(value,str) and not re.search(r"[\x00-\x20\x7f]",value),
+            "Enter a clean HTTPS address.")
     url = urlsplit(value)
+    try:
+        port = url.port
+    except ValueError:
+        raise ValueError("Check the website port.") from None
     require(url.hostname and not url.username and not url.password and
             (url.scheme == "https" or url.scheme == "http" and url.hostname == "127.0.0.1")
             and not re.search(r"[\s\\@]", value), "Use a clean HTTPS address without credentials.")
-    return url.scheme + "://" + url.netloc
+    host = url.hostname.encode("idna").decode("ascii")
+    if ":" in host:
+        host = "[" + host + "]"
+    default = 443 if url.scheme == "https" else 80
+    return url.scheme + "://" + host + (f":{port}" if port is not None and port != default else "")
 
 
 def slug(name):
@@ -92,27 +102,41 @@ def slug(name):
 
 
 def validate(job):
-    require(isinstance(job, dict) and job.get("version") == 1, "Expected a version 1 job.")
+    try:
+        return _validate(job)
+    except (TypeError, AttributeError, KeyError) as exc:
+        raise ValueError("Check the types of the task, trigger and action fields.") from exc
+
+
+def _validate(job):
+    require(isinstance(job, dict) and type(job.get("version")) is int and job["version"] == 1, "Expected a version 1 job.")
     require(not {"enabled","error","grants","approval"} & set(job), "Keep runtime state outside job definitions.")
     require(isinstance(job.get("name"), str) and 1 <= len(job["name"].strip()) <= 100
             and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", job.get("id", "")), "Choose a job name and short ID.")
+    require(set(job) <= {"name","id","version","trigger","steps","source","priority","expires","timeout"},
+            "Unknown job option. Check the task fields.")
     t = job.get("trigger", {})
     require(isinstance(t, dict) and t.get("kind") in TRIGGERS, "Choose a trigger.")
-    require(not job.get("source") or isinstance(job["source"],str), "Choose a local input file.")
+    require("source" not in job or isinstance(job["source"],str), "Choose a local input file.")
     require(not (t["kind"]=="watch" and job.get("source")), "Use the watched input or a single source, not both.")
     kind = t["kind"]
+    options = {"watch":{"folder","pattern"}, "interval":{"minutes","catchup"},
+               "daily":{"time","catchup","days"}, "weekdays":{"time","catchup","days"},
+               "after":{"job"}, "application":{"app"}}
+    require(set(t) <= {"kind","window"} | options.get(kind,set()), "Unexpected trigger setting.")
+    require(type(t.get("catchup",True)) is bool, "Catch-up requires a checkbox or JSON boolean.")
     if kind in ("daily", "weekdays"):
         require(re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", t.get("time", "")), "Use a local time in HH:MM.")
-    if t.get("days"):
-        require(isinstance(t["days"],list) and all(integer(d,0,6) for d in t["days"]), "Choose weekdays 0 to 6.")
+    if "days" in t:
+        require(isinstance(t["days"],list) and t["days"] and all(integer(d,0,6) for d in t["days"]), "Choose weekdays 0 to 6.")
     if kind == "watch":
-        require(t.get("folder") and re.fullmatch(r"[\w.*? -]+", t.get("pattern", "")), "Choose an inbox and file pattern.")
+        require(isinstance(t.get("folder"),str) and t["folder"].strip() and "**" not in t.get("pattern","") and re.fullmatch(r"[\w.*? -]+", t.get("pattern", "")), "Choose an inbox and file pattern.")
     if kind == "application":
         require(t.get("app") and PureWindowsPath(t["app"]).is_absolute(), "Choose the full application path.")
     if kind == "interval":
         require(integer(t.get("minutes"), 1, 525600), "Enter a positive interval in minutes.")
     if kind == "after":
-        require(t.get("job") and t["job"] != job["id"], "Choose a different job as the prerequisite.")
+        require(isinstance(t.get("job"),str) and t["job"] and t["job"] != job["id"], "Choose a different job as the prerequisite.")
     if t.get("window"):
         require(re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d", t["window"]),
                 "Use HH:MM-HH:MM for the run window.")
@@ -121,12 +145,29 @@ def validate(job):
     steps = job.get("steps")
     require(isinstance(steps, list) and 1 <= len(steps) <= 200, "Choose between 1 and 200 actions.")
     source = kind in ("watch", "after") or job.get("source")
+    outputs = set()
+    readable = bool(source)
     for i, s in enumerate(steps):
         require(isinstance(s, dict) and s.get("op") in ACTIONS, "Choose a supported action.")
         op = s["op"]
         require(set(s) <= {"op", *ACTIONS[op][1].split()}, "Unexpected field for " + op)
-        if op in ("read", "stream", "sql", "python", "copy", "archive"):
+        for flag in ("create","each","descending"):
+            require(flag not in s or type(s[flag]) is bool, "Use a checkbox or JSON boolean for "+flag+".")
+        for k in ("minimum","expected"):
+            require(k not in s or integer(s[k],0,2**53-1), "Use a nonnegative whole number for "+k+".")
+        if "required" in s:
+            fields = s["required"]
+            require(isinstance(fields,str) or isinstance(fields,(list,tuple)) and
+                    all(isinstance(key,str) and key.strip() for key in fields), "List the required column names.")
+        if op=="read":
+            require(readable, "Choose an input file or a preceding table download or export.")
+        if op in ("stream", "sql", "python", "copy", "archive"):
             require(source, "Choose a source file or an inbox.")
+        if op in ("copy","download","export","stream"):
+            name = filename(s.get("name")).casefold()
+            require(name not in outputs,"Use distinct output names for every step.")
+            outputs.add(name)
+            readable = name.endswith(DATA)
         if op in ("copy", "download", "export"):
             name = filename(s.get("name"))
             if op == "export":
@@ -139,8 +180,11 @@ def validate(job):
             require(integer(s.get("minimum")) and integer(s.get("skip"),1,len(steps)-i-1),
                     "Set a minimum row count and select how many following steps to skip.")
         if op == "sql":
-            require(s.get("limit", 10) in LIMITS and type(s.get("create", False)) is bool,
+            require(type(s.get("limit",10)) is int and s.get("limit", 10) in LIMITS and type(s.get("create", False)) is bool,
                     "Choose an exact SQL Lab limit and explicitly enable CREATE when required.")
+            for field in ("database","catalog","schema"):
+                if field in s:
+                    require(isinstance(s[field],str) and s[field].strip(),"Choose a valid "+field+".")
             if s.get("url"):
                 from tools.sql_script import site
                 site(s["url"])
@@ -151,7 +195,7 @@ def validate(job):
             flow = s.get("flow")
             require(isinstance(flow, dict) and flow.get("steps") and not flow.get("skipped"),
                     "Supply a recorded workflow and resolve any omitted interactions.")
-            web_url(flow["url"])
+            web_url(flow.get("url"))
             require(isinstance(flow["steps"],list) and len(flow["steps"])<=1000 and
                     all(isinstance(step,dict) and isinstance(step.get("action"),str) for step in flow["steps"]),
                     "Choose a supported browser workflow.")
@@ -172,9 +216,31 @@ def validate(job):
         if op == "desktop":
             require(s.get("action") in DESKTOP and PureWindowsPath(s.get("app", "")).is_absolute() and
                     (s["action"] == "launch" or s.get("title")), "Choose the application and exact window title.")
+            if s["action"]=="move":
+                require(all(integer(s.get(k),-100000,100000) for k in ("x","y"))
+                        and all(integer(s.get(k),1) for k in ("width","height")), "Specify the window position and size.")
+            if s["action"]=="scroll":
+                delta = str(s.get("value",120))
+                require(re.fullmatch(r"-?[0-9]{1,5}",delta) and 0<abs(int(delta))<=12000,
+                        "Choose a nonzero scroll amount between -12000 and 12000.")
+            if s["action"]=="shortcut":
+                require(s.get("value") in ("Ctrl+C","Ctrl+V","Ctrl+A","Ctrl+S","Ctrl+O","Enter","Tab","Escape","Down","Up"),
+                        "Choose a supported Windows shortcut.")
             if s["action"] in ("click", "double", "drag", "scroll"):
                 require(all(integer(s.get(k), 1) for k in ("width", "height", "dpi")),
                         "Record the window size and display scaling before replay.")
+                points = [("x","y")]
+                if s["action"]=="drag":
+                    points.append(("endX","endY"))
+                require(all(integer(s.get(x),0,s["width"]-1) and integer(s.get(y),0,s["height"]-1)
+                            for x,y in points),"Choose points inside the recorded window.")
+        if op=="calculate":
+            require(s.get("operator") in ("+","-","*","/"),"Choose an arithmetic operator.")
+        if op=="map":
+            mapping = s.get("columns")
+            require(isinstance(mapping,dict) and mapping and all(isinstance(k,str) and k.strip()
+                    for k in [*mapping,*mapping.values()]) and len(set(mapping.values()))==len(mapping),
+                    "Supply a mapping of field names to distinct column names.")
         for field in {
             "compare":("key",),"join":("key",),"group":("key",),"calculate":("column","operator","left","right"),
             "filter":("column","equals"),"sort":("column",),"download":("css",),"map":("columns",)
@@ -189,7 +255,7 @@ def validate(job):
         if op in ("compare", "join", "merge"):
             require(s.get("file"), "Choose the second table.")
         if op == "combine":
-            require(s.get("folder") and re.fullmatch(r"[\w.*? -]+", s.get("pattern", "")), "Choose a folder and pattern.")
+            require(isinstance(s.get("folder"),str) and s["folder"].strip() and "**" not in s.get("pattern","") and re.fullmatch(r"[\w.*? -]+", s.get("pattern", "")), "Choose a folder and pattern.")
         if "browser" in s:
             require(s["browser"] in BROWSERS, "Choose an installed browser.")
     return job
@@ -232,7 +298,7 @@ class Job:
         return self.step("sql", **options)
 
     def validate(self, required=(), **options):
-        return self.step("validate", required=list(required), **options)
+        return self.step("validate", required=required if isinstance(required,str) else list(required), **options)
 
     def export_excel(self, name):
         return self.step("export", name=str(name).removeprefix("Output/"))
@@ -249,4 +315,5 @@ class Job:
 
     def run(self):
         from .store import Store
-        return Store().queue(self.spec["id"])
+        store = Store()
+        return store.queue(self.spec["id"], expected=store.prepare(self.spec))

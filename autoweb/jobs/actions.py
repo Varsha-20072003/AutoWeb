@@ -1,6 +1,6 @@
 """Run one immutable job snapshot in a separate worker. No shell or eval steps."""
-from datetime import date, datetime, timedelta
-from decimal import Decimal
+from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
 import json
 import operator
 import os
@@ -31,6 +31,27 @@ def index(rows, key):
                 "Missing or duplicate key. Check the ID column.")
         result[r[key]] = r
     return result
+
+
+def amount(value):
+    try:
+        number = Decimal(str(value))
+    except InvalidOperation:
+        raise ValueError("Expected a numeric value.") from None
+    require(number.is_finite(), "Expected a finite number. Check the amount column.")
+    return number
+
+
+def combine(files):
+    # Each row is checked once, even when merging many daily reports.
+    rows = []
+    for path in files:
+        chunk = table(path)
+        if chunk:
+            keys = (rows or chunk)[0].keys()
+            require(all(row.keys()==keys for row in chunk), "Table columns differ.")
+            rows.extend(chunk)
+    return rows
 
 
 def transform(rows, s):
@@ -65,14 +86,14 @@ def transform(rows, s):
         return [{v:r[k] for k,v in mapping.items()} for r in rows]
     elif op == "calculate":
         fn = {"+":operator.add,"-":operator.sub,"*":operator.mul,"/":operator.truediv}[s["operator"]]
-        return [{**r, column:str(fn(Decimal(str(r[s["left"]])), Decimal(str(r[s["right"]]))))} for r in rows]
+        return [{**r, column:str(fn(amount(r[s["left"]]), amount(r[s["right"]])))} for r in rows]
     elif op == "group":
         totals = {}
         for r in rows:
             total = totals.setdefault(r[key], {"group":r[key], "count":0, "total":Decimal(0)})
             total["count"] += 1
             if column:
-                total["total"] += Decimal(str(r[column]))
+                total["total"] += amount(r[column])
         return [{**r, "total":str(r["total"])} for r in totals.values()]
     elif op == "merge":
         other = table(s["file"])
@@ -82,7 +103,10 @@ def transform(rows, s):
     elif op in ("compare", "join"):
         left, right = index(rows,key), index(table(s["file"]),key)
         if op == "join":
-            return [{**r, **{"match."+k:v for k,v in right.get(i,{}).items() if k!=key}} for i,r in left.items()]
+            fields = list(dict.fromkeys(k for r in right.values() for k in r if k != key))
+            names = {"match."+k for k in fields}
+            require(all(names.isdisjoint(r) for r in left.values()), "Join would overwrite a match column.")
+            return [{**r, **{"match."+k:right.get(i,{}).get(k) for k in fields}} for i,r in left.items()]
         return [{"id":i,"change":"added" if i not in right else "removed" if i not in left else "changed"}
                 for i in dict.fromkeys([*left,*right]) if left.get(i)!=right.get(i)]
     else:
@@ -90,7 +114,7 @@ def transform(rows, s):
     return rows
 
 
-def deliver(page, s, output):
+def deliver(page, s, output, expected_hash=None):
     """Require an unambiguous, empty composer and a fresh receipt. Never retry a send."""
     def target(key):
         loc = page.locator(s[key+"Selector"])
@@ -104,8 +128,9 @@ def deliver(page, s, output):
     verify()
     require(not page.locator(s["attachmentSelector"]).count() and not target("message").value(),
             "Review the existing draft before attaching anything.")
-    before = page.locator(s["receiptSelector"]).count()
     verify()
+    if expected_hash:
+        require(digest(output)==expected_hash, "Export changed before upload. Inspect the local file.")
     target("file").upload(output.name,approval="deliver")
     page.wait_for(s["attachmentSelector"])
     require(target("attachment").text().strip()==output.name,"Check the uploaded file.")
@@ -113,15 +138,19 @@ def deliver(page, s, output):
     target("message").fill(s["message"],approval="deliver")
     verify()
     require(target("attachment").text().strip()==output.name,"Attachment changed.")
+    require(target("message").value()==s["message"],"The draft changed. Check the message before sending.")
+    before = page.locator(s["receiptSelector"]).count()
+    verify()
     target("send").click(approval="deliver")
     for _ in range(40):
-        if page.url()==s["url"] and page.locator(s["receiptSelector"]).count() == before+1:
+        verify()
+        if page.locator(s["receiptSelector"]).count() == before+1:
             return
         time.sleep(.25)
     raise ValueError("No new receipt. Inspect the conversation before retrying.")
 
 
-def browser_action(s,folder,rows,output):
+def browser_action(s,folder,rows,output,expected_hash=None):
     op = s["op"]
     url = s["flow"]["url"] if op=="web" else s["url"]
     origin = web_url(url)
@@ -130,7 +159,10 @@ def browser_action(s,folder,rows,output):
         require(output and regular(output).parent==folder and output.suffix.lower() in DATA, "Choose a generated table.")
         allowed = {k.strip() for k in s["allowedColumns"].split(",") if k.strip()}
         require(rows and allowed and all(set(r) == allowed for r in rows), "Output columns differ from the approved set.")
-        require(all(set(r)==allowed for r in iter_data(output)), "Unexpected fields in the exported file.")
+        count = 0
+        for count, r in enumerate(iter_data(output),1):
+            require(set(r)==allowed, "Unexpected fields in the exported file.")
+        require(count==len(rows), "Export changed. Verify the report before delivery.")
     with Browser(s.get("browser","edge"), origins=[origin], strict=True, approvals={origin:names},
                  profile="jobs", download_dir=folder, upload_dir=folder if op=="deliver" else None,
                  timeout=20000,launch_timeout=60000) as browser:
@@ -146,17 +178,21 @@ def browser_action(s,folder,rows,output):
             page.download(page.locator(s["css"]),s["name"],approval="download")
             output = regular(folder / s["name"])
         else:
-            deliver(page,s,output)
+            deliver(page,s,output,expected_hash)
     return rows, output
 
 
-def sql_step(s,source,store,folder):
-    from tools.sql_script import run_script, parse_script
+def prepare_sql(s,source,store,day):
+    from tools.sql_script import parse_script
     require(source.stat().st_size <= 512*1024,"SQL file too large.")
     text = source.read_text(encoding="utf-8-sig")
     for tag, days in (("{{today}}",0),("{{yesterday}}",1)):
-        text = text.replace(tag,(date.today()-timedelta(days=days)).isoformat())
-    steps = parse_script(text)
+        text = text.replace(tag,(day-timedelta(days=days)).isoformat())
+    try:
+        steps = parse_script(text)
+    except ValueError as error:
+        # Parser errors are fixed descriptions and stage numbers, never query text.
+        require(False, str(error))
     browser = s.get("browser","edge")
     url = s.get("url")
     require(url, "Configure and review the exact SQL Lab URL in the job.")
@@ -166,11 +202,18 @@ def sql_step(s,source,store,folder):
     if not path.exists():
         with path.open("x",encoding="utf-8",newline="") as stream:
             stream.write(text)
-    require(regular(path).read_text(encoding="utf-8")==text, "SQL snapshot changed.")
+    # Comments outside statements can change without changing a CREATE journal.
+    require(parse_script(regular(path).read_text(encoding="utf-8")) == steps, "SQL snapshot changed.")
+    return path, steps, url, browser, context
+
+
+def sql_step(s,prepared,folder):
+    from tools.sql_script import run_script
+    path, steps, url, browser, context = prepared
     export = steps[-1]["kind"]=="select" or s.get("each") and any(st["kind"]=="select" for st in steps)
     result = run_script(path,s.get("limit",10),folder/"results.csv" if export else None,
                         url=url,browser=browser,allow_create=s.get("create",False),
-                        each=s.get("each",False),context=context)
+                        each=s.get("each",False),context=context,expected_steps=steps)
     return result[-1] if isinstance(result,list) else result
 
 
@@ -188,12 +231,17 @@ def execute(store, ident):
         with source.open("xb") as stream:
             require(digest(run["source"],stream)==run["sha"],"Input changed after it was queued. Submit it again.")
     rows = []
-    pending = False
+    # Once an external action has started, later local errors must not offer
+    # an unguarded replay of an already executed script or submitted form.
+    has_effect = False
+    completed = skipped = 0
+    report_hash = None
     skip = 0
     last = None
     try:
         for number,s in enumerate(job["steps"],1):
             if skip:
+                skipped += 1
                 skip -= 1
                 continue
             op = s["op"]
@@ -216,11 +264,11 @@ def execute(store, ident):
             elif op=="read":
                 rows = table(output or source,s.get("sheet"))
             elif op=="combine":
-                files = sorted(Path(s["folder"]).glob(s["pattern"]))
+                files = sorted(f for f in Path(s["folder"]).glob(s["pattern"])
+                               if f.is_file() and not f.name.startswith((".", "~"))
+                               and f.suffix.lower() in DATA)
                 require(files, "No files matched.")
-                rows = []
-                for part in files:
-                    rows = transform(rows,dict(op="merge",file=part))
+                rows = combine(files)
             elif op=="export":
                 output = folder/filename(s["name"])
                 require(not output.exists(),"Choose a distinct output name.")
@@ -231,6 +279,8 @@ def execute(store, ident):
                     write_workbook(output,sheets)
                 else:
                     write_data(output,rows,safe_csv=True)
+                if number<len(job["steps"]) and job["steps"][number]["op"]=="deliver":
+                    report_hash = digest(output)
             elif op=="split":
                 size = s["size"]
                 require(integer(size,1,1000000),"Enter a positive number of rows.")
@@ -245,32 +295,39 @@ def execute(store, ident):
                 if op=="copy":
                     output = dest
             elif op=="sql":
-                pending = True
-                output = sql_step(s,source,store,folder)
-                pending = False
+                from tools.sql_lab import SqlDiagnostic
+                from tools.sql_script import CreateNotApproved
+                prepared = prepare_sql(s,source,store,store.sql_date(run))
+                earlier_effect = has_effect
+                has_effect = True
+                try:
+                    output = sql_step(s,prepared,folder)
+                except CreateNotApproved:
+                    has_effect = earlier_effect
+                    require(False, "This script needs CREATE permission. Review the stages before enabling CREATE TABLE AS.")
+                except SqlDiagnostic as diagnostic:
+                    require(False, str(diagnostic))
+                rows = []
                 if output and any(follow["op"] not in ("archive","handoff","delay","read") for follow in job["steps"][number:]):
                     rows = table(output)
             elif op=="python":
                 require(digest(source)==run["sha"],"The reviewed script changed.")
                 env = {k:v for k,v in os.environ.items() if k.upper() in (
                     "PATH","SYSTEMROOT","WINDIR","TEMP","TMP","USERPROFILE","LOCALAPPDATA","APPDATA")}
-                pending = True
+                has_effect = True
                 output = folder / "stdout.txt"
                 with output.open("xb") as out, (folder/"stderr.txt").open("xb") as err:
                     subprocess.run([sys.executable,"-I",str(source),*s.get("args",[])],cwd=folder,
                                    stdin=subprocess.DEVNULL,stdout=out,stderr=err,env=env,check=True)
-                pending = False
             elif op in ("monitor","download","web","deliver"):
                 if op=="deliver":
                     require(last=="export","Delivery requires a fresh export.")
-                pending = op in RISK
-                rows, output = browser_action(s,folder,rows,output)
-                pending = False
+                has_effect |= op in RISK
+                rows, output = browser_action(s,folder,rows,output,report_hash)
             elif op=="desktop":
                 from .desktop import act
-                pending = True
+                has_effect |= s["action"] not in ("wait","focus")
                 act(s)
-                pending = False
             elif op=="delay":
                 time.sleep(s["seconds"])
             elif op=="handoff":
@@ -284,14 +341,18 @@ def execute(store, ident):
                 rows = transform(rows,s)
             with store.db() as db:
                 db.execute("UPDATE timeline SET end=? WHERE run=? AND step=?",(time.time(),ident,number))
+            completed += 1
             last = op
-        store.finish(ident,"done",f"Completed {len(job['steps'])} steps.",output or folder)
+        summary = f"Completed {completed} step" + ("" if completed==1 else "s")
+        if skipped:
+            summary += f", skipped {skipped}"
+        store.finish(ident,"done",summary+".",output or folder)
     except Exception as exc:
         message = str(exc) if type(exc) is ValueError and _internal_message(exc) else (
             f"{type(exc).__name__} during {op}. Check inputs, controls and permissions.")
-        if pending:
+        if has_effect:
             message += " Verify the outcome before another run."
-        store.finish(ident,"uncertain" if pending else "failed",message,folder)
+        store.finish(ident,"uncertain" if has_effect else "failed",message,folder)
 
 
 def _internal_message(exc):
@@ -308,4 +369,9 @@ if __name__ == "__main__":
     try:
         execute(store,sys.argv[1])
     except Exception:
-        store.finish(sys.argv[1],"failed","Check that the input still matches the reviewed file and is readable.")
+        # If even finalizing a receipt failed after the timeline began, preserve
+        # the hold. A later coordinator recovery also treats running as uncertain.
+        if store.get(sys.argv[1])["step"]:
+            store.finish(sys.argv[1],"uncertain","Unable to finalize the run. Verify the outcome before retrying.")
+        else:
+            store.finish(sys.argv[1],"failed","Check that the input still matches the reviewed file and is readable.")
