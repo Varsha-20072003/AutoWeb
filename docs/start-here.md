@@ -2,11 +2,45 @@
 
 **Already installed?** Update once, verify, then launch Studio. For daily use, skip to [step 3](#3-launch-studio-any-day).
 
-[One CSV](#a-run-a-sql-file-and-download-one-csv) · [Several statements](#b-run-several-statements) · [Python](#c-run-sql-from-python) · [Scheduled Excel](#d-schedule-an-excel-report-without-code) · [Watched files](#e-process-files-as-they-arrive) · [Record a routine](#f-record-a-browser-or-windows-routine) · [Troubleshooting](#g-find-a-problem)
+[Copilot and CSV lookups](#try-copilot) · [Parallel SELECTs](sql-script.md#opt-in-parallel-select-groups) · [One CSV](#a-run-a-sql-file-and-download-one-csv) · [Several statements](#b-run-several-statements) · [Python](#c-run-sql-from-python) · [Scheduled Excel](#d-schedule-an-excel-report-without-code) · [Watched files](#e-process-files-as-they-arrive) · [Record a routine](#f-record-a-browser-or-windows-routine) · [Troubleshooting](#g-find-a-problem)
 
-## 1. Update or install and verify
+**Release SHA-256**
 
-Use the [current release commands and checksum on GitHub](https://github.com/Varsha-20072003/AutoWeb/blob/main/docs/start-here.md) or Notepad 1 → Main. Close the runner before updating. Verify the installed files before starting. Work from the outer folder that contains setup.py.
+```text
+adc27171a95bddc561461fdee4542a5ec933bd1db3090773f3f45e9d122fe1bf
+```
+
+Enter the shared notepad password only at the hidden password prompt. Compare the checksum above with the [release commit](https://github.com/Varsha-20072003/AutoWeb/commit/ecc0464cdfce187bc105c159c662940c22b109ae).
+
+## 1. Update OR install
+
+Use Windows Command Prompt (CMD). Open the **outer folder** that contains your standalone `setup.py`. The inner `AutoWeb` folder holds the installed program. Keep your own scripts outside that inner folder.
+
+Use Python 3.10+, Node.js 22.4+ and an approved installed Edge or Chrome. No pip or npm packages are needed.
+
+If you have the outer installer from 3.1 or newer, keep it. Otherwise copy this entire file into the outer folder as [setup.py](https://github.com/Varsha-20072003/AutoWeb/blob/ecc0464cdfce187bc105c159c662940c22b109ae/setup.py).
+
+Finish active tasks and choose **Settings → Exit runner** or exit from the tray. Closing a Studio tab leaves the runner active.
+
+If installed, run this command once.
+
+```cmd
+python setup.py update --sha256 adc27171a95bddc561461fdee4542a5ec933bd1db3090773f3f45e9d122fe1bf
+```
+
+**First install only** — If there is no installation yet, use this command instead of update.
+
+```cmd
+python setup.py install --sha256 adc27171a95bddc561461fdee4542a5ec933bd1db3090773f3f45e9d122fe1bf
+```
+
+## 2. Verify
+
+```cmd
+python setup.py verify --sha256 adc27171a95bddc561461fdee4542a5ec933bd1db3090773f3f45e9d122fe1bf
+```
+
+Expect **125 verified files for AutoWeb 4.0.0-beta.3**. Stop if verification fails. After an upgrade, check Approvals for jobs that need a fresh review.
 
 ## 3. Launch Studio any day
 

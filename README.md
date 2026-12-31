@@ -6,7 +6,23 @@ Drive a locally installed Chrome or Edge browser from Python or JavaScript. One 
 
 ### Current three-note release
 
-See [the published Windows guide](https://github.com/Varsha-20072003/AutoWeb/blob/main/docs/start-here.md) for the current release commit, verified SHA-256 and copyable installation commands.
+[AutoWeb 4.0.0-beta.3 · 125 files · release commit ecc0464](https://github.com/Varsha-20072003/AutoWeb/commit/ecc0464cdfce187bc105c159c662940c22b109ae)
+
+**Trusted release SHA-256**
+
+```text
+adc27171a95bddc561461fdee4542a5ec933bd1db3090773f3f45e9d122fe1bf
+```
+
+For an existing installation, finish running tasks and exit the runner. Use CMD in the outer folder containing `setup.py`. Run one command at a time and launch Studio only after verification succeeds.
+
+```cmd
+python setup.py update --sha256 adc27171a95bddc561461fdee4542a5ec933bd1db3090773f3f45e9d122fe1bf
+python setup.py verify --sha256 adc27171a95bddc561461fdee4542a5ec933bd1db3090773f3f45e9d122fe1bf
+AutoWeb\tools\Start-AutoWeb.bat
+```
+
+Keep your outer installer if it is version 3.1 or newer. For an older installer, replace just the outer [setup.py](https://github.com/Varsha-20072003/AutoWeb/blob/ecc0464cdfce187bc105c159c662940c22b109ae/setup.py). For a first install, follow the [installation steps](docs/start-here.md#1-update-or-install). The digest above identifies the published package at its release commit. Later documentation edits on `main` do not change that package.
 
 ## What changed in beta 3
 
