@@ -1,4 +1,4 @@
-"""One coordinator and one disposable worker at a time per workspace."""
+"""One coordinator and bounded disposable workers per workspace."""
 import argparse
 from contextlib import contextmanager
 import json
@@ -15,6 +15,7 @@ import webbrowser
 
 from .model import ROOT, describe, plan, require
 from .store import Store
+from .capacity import capacity, resources
 from . import desktop
 
 
@@ -107,7 +108,9 @@ class Runner:
         self.closing = threading.Event()
         self.wake = threading.Event()
         self.lock = threading.RLock()
-        self.worker = None
+        self.workers = {}
+        self.copilot = None
+        self.limits = capacity(store.setting("capacity"))
         self.browser_recording = False
         self.cancel_recorder = None
         self.hotkey = self.capture_key = self.has_tray = False
@@ -151,41 +154,62 @@ class Runner:
                 self.store.setting("paused",False)
             if cmd in ("stop","exit"):
                 self.recording, self.captures, self.alert = None, [], ""
-                if self.worker:
-                    self.end_worker("Stopped. Check effects before resolving.")
+                if self.copilot:
+                    self.copilot.stop()
+                for rid in list(self.workers):
+                    self.end_worker(rid, "Stopped. Check effects before resolving.")
             if cmd=="exit":
                 self.closing.set()
             self.wake.set()
         if cmd=="stop" and self.browser_recording and self.cancel_recorder:
             self.cancel_recorder()
 
-    def end_worker(self,error=""):
-        worker = self.worker
-        self.worker = None
-        worker.close(success=not error and self.store.get(worker.rid)["status"]=="done")
-        self.store.finish(worker.rid,"uncertain",error or "The worker exited unexpectedly. Check effects.")
+    @property
+    def worker(self):
+        return next(iter(self.workers.values()), None)
+
+    def end_worker(self, rid, error=""):
+        worker = self.workers.pop(rid)
+        worker.close(success=not error and self.store.get(rid)["status"]=="done")
+        self.store.finish(rid,"uncertain",error or "The worker exited unexpectedly. Check effects.")
+
+    def cancel(self, rid):
+        with self.lock:
+            if rid in self.workers:
+                self.end_worker(rid, "Stopped. Check effects before resolving.")
+            else:
+                with self.store.db() as db:
+                    db.execute("""UPDATE runs SET status='cancelled',finished=?
+                                  WHERE id=? AND status IN ('queued','review')""", (time.time(),rid))
+            self.wake.set()
 
     def step(self):
         with self.lock:
-            if self.worker:
-                if self.worker.proc.poll() is not None:
-                    self.end_worker()
-                elif time.monotonic()>=self.worker.deadline:
-                    self.end_worker("Timed out. Check the application before repeating.")
-                elif os.name=="nt" and not desktop.unlocked() and self.ui_task:
-                    self.end_worker("Desktop locked. Check effects before repeating.")
-            if self.worker or self.closing.is_set() or self.store.setting("paused") or self.recording or self.browser_recording:
-                return
             self.interactive = os.name!="nt" or desktop.unlocked()
-            rid = self.store.claim(interactive=self.interactive)
-            if rid:
+            for rid, worker in list(self.workers.items()):
+                if worker.proc.poll() is not None:
+                    self.end_worker(rid)
+                elif time.monotonic()>=worker.deadline:
+                    self.end_worker(rid, "Timed out. Check the application before repeating.")
+                elif not self.interactive and worker.ui_task:
+                    self.end_worker(rid, "Desktop locked. Check effects before repeating.")
+            if self.closing.is_set() or self.store.setting("paused") or self.recording or self.browser_recording:
+                return
+            while len(self.workers) < self.limits["workers"]:
+                rid = self.store.claim(interactive=self.interactive, limits=self.limits,
+                                       desktop_available=not (self.copilot and self.copilot.live))
+                if not rid:
+                    break
                 job = json.loads(self.store.get(rid)["spec"])
-                self.ui_task = any(s["op"] in ("desktop","sql","web","monitor","download","deliver") for s in job["steps"])
-                if os.name=="nt" and not self.hotkey and any(s["op"]=="desktop" for s in job["steps"]):
+                keys = resources(job)
+                if os.name=="nt" and not self.hotkey and "desktop" in keys:
                     self.store.finish(rid,"failed","Emergency hotkey unavailable. Close conflicting apps and restart.")
-                    return
+                    continue
                 try:
-                    self.worker = Worker(self.store,rid)
+                    worker = Worker(self.store,rid)
+                    worker.desktop = "desktop" in keys
+                    worker.ui_task = bool(keys & {"desktop", "sql", "websites"})
+                    self.workers[rid] = worker
                 except Exception:
                     self.store.finish(rid,"uncertain","Worker unavailable. Check permissions and run history.")
 

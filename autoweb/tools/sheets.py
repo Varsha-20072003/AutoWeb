@@ -1,6 +1,8 @@
 """Multi-sheet Office Open XML and SQLite tables using the Python standard library."""
 from pathlib import Path
 import json
+from itertools import chain, islice
+from xml.sax.saxutils import escape
 import os
 import posixpath
 import re
@@ -54,7 +56,58 @@ def _worksheet(headers, rows):
     return xml
 
 
-def _write_book(path, sheets):
+def _stream_sheet(stream, records):
+    stream.write(f'<worksheet xmlns="{MAIN}"><sheetData>'.encode())
+    for i, record in enumerate(records, 1):
+        cells = [f'<row r="{i}">']
+        for j, v in enumerate(record, 1):
+            text = "" if v is None else str(v)
+            if (not isinstance(v, (str, int, float, type(None))) or len(text) > 32767
+                    or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", text)):
+                raise ValueError("Invalid Excel text cell")
+            safe = escape(text).replace("\r", "&#13;")
+            cells.append(f'<c r="{_column(j)}{i}" t="inlineStr"><is><t xml:space="preserve">{safe}</t></is></c>')
+        stream.write(("".join(cells) + "</row>").encode())
+    stream.write(b"</sheetData></worksheet>")
+
+
+SHEET_ROWS = 1048575
+
+
+def stream_workbook(path, records, *, summary=None):
+    """Write literal text cells from a single-pass iterator, splitting at Excel's limit."""
+    path = Path(path)
+    if path.suffix.lower() != ".xlsx":
+        raise ValueError("Choose an XLSX file")
+    rows = iter(records)
+    first = next(rows, None)
+    if not isinstance(first, dict) or not first or len(first)>16384 or not all(isinstance(k,str) and k.strip() for k in first):
+        raise ValueError("Expected a row with named columns")
+    headers = list(first)
+
+    def values():
+        for row in chain((first,), rows):
+            if not isinstance(row,dict) or row.keys()!=first.keys():
+                raise ValueError("Inconsistent columns")
+            yield [row[key] for key in headers]
+
+    def parts():
+        if summary:
+            yield "Summary", (list(summary), list(summary.values()))
+        data = values()
+        for i, head in enumerate(data, 1):
+            yield "Data" if i==1 else f"Data {i}", chain((headers, head), islice(data, SHEET_ROWS-1))
+
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        temp = Path(tmp.name)
+    try:
+        _write_book(temp, parts(), streaming=True)
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _write_book(path, sheets, streaming=False):
     content = ET.Element("Types", xmlns="http://schemas.openxmlformats.org/package/2006/content-types")
     ET.SubElement(content, "Default", Extension="rels", ContentType="application/vnd.openxmlformats-package.relationships+xml")
     ET.SubElement(content, "Default", Extension="xml", ContentType="application/xml")
@@ -64,12 +117,16 @@ def _write_book(path, sheets):
     listing = ET.SubElement(root, "sheets")
     rels = ET.Element("Relationships", xmlns=PKG)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as book:
-        for i, (name, rows) in enumerate(sheets.items(), 1):
+        for i, (name, rows) in enumerate(sheets if streaming else sheets.items(), 1):
             target = f"worksheets/sheet{i}.xml"
             ET.SubElement(listing, "sheet", {"name": name, "sheetId": str(i), "r:id": f"rId{i}"})
             ET.SubElement(rels, "Relationship", Id=f"rId{i}", Type=REL + "/worksheet", Target=target)
             ET.SubElement(content, "Override", PartName="/xl/" + target, ContentType=mime + "worksheet+xml")
-            book.writestr("xl/" + target, _worksheet(*_table(rows)))
+            if streaming:
+                with book.open("xl/" + target, "w", force_zip64=True) as stream:
+                    _stream_sheet(stream, rows)
+            else:
+                book.writestr("xl/" + target, _worksheet(*_table(rows)))
         book.writestr("_rels/.rels", f'<Relationships xmlns="{PKG}"><Relationship Id="rId1" Type="{REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>')
         book.writestr("[Content_Types].xml", ET.tostring(content))
         book.writestr("xl/workbook.xml", ET.tostring(root, encoding="utf-8"))

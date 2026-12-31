@@ -25,6 +25,7 @@ function editorSession(origin) {
   const fail=reason=>({fail:reason});
   let before,current,sql,limit,submitted=false,link,stage;
   const oldExports=new Set();
+  const pool=[];
   const exportsIn=root=>ctrl(root,'a[href],button').filter(el=>
     el.matches('[data-test=export-csv-button],[data-test=download-csv]') ||
     /^(?:download (?:to |as )?csv|export (?:to |as )?csv|csv)$/i.test(label(el)));
@@ -105,6 +106,7 @@ function editorSession(origin) {
       return field && label(field)===expected;
     });
     if (op==='context') return matchesContext(value);
+    if (op==='fresh' && pool.length) return !!v && isFresh(v);
     if (op==='new') {
       if (!v || v.panel!==before.panel || v.ace!==before.ace) return fail('tab');
       const add=addControl(v);
@@ -112,6 +114,42 @@ function editorSession(origin) {
       add.click();
       return true;
     }
+    if (op==='pin') {
+      if (!v?.selected || !v.panel.id || v.selected.getAttribute('aria-controls')!==v.panel.id ||
+          !v.ace.env?.editor || !enabled(v.selected)) return fail('tab');
+      if (pool.length) {
+        if (!isFresh(v) || exportsIn(v.panel).length || pool.some(x=>x.panel===v.panel)) return fail('tab');
+        const contents=norm(v.ace.env.editor.getValue()).trim();
+        if (contents && !/^(?:-- Note: Unless you save your query,[^\n]*\n\s*)?SELECT \.\.\.$/i.test(contents))
+          return fail('occupied');
+      }
+      const editor=v.ace.env.editor;
+      pool.push({panel:v.panel,ace:v.ace,editor,tab:v.selected,initial:norm(editor.getValue())});
+      return true;
+    }
+    if (op==='switch') {
+      const lane=pool[value];
+      if (!v || !pool.some(x=>x.panel===v.panel && x.tab===v.selected) ||
+          !v.entries.includes(lane.tab) || !enabled(lane.tab) ||
+          lane.tab.getAttribute('aria-controls')!==lane.panel.id) return fail('tab');
+      if (lane.tab!==v.selected) lane.tab.click();
+      return true;
+    }
+    if (op==='resume') {
+      const lane=pool[value];
+      if (v?.panel!==lane.panel || v.selected!==lane.tab) return null;
+      if (v.ace!==lane.ace || v.ace.env.editor!==lane.editor ||
+          norm(lane.editor.getValue())!==(lane.stage?.expected ?? lane.initial)) return fail('changed');
+      current=lane;
+      ({stage,submitted,sql,limit,link}=lane);
+      return true;
+    }
+    if (op==='park') {
+      if (!pool.includes(current) || v?.panel!==current.panel || v.selected!==current.tab) return fail('tab');
+      Object.assign(current,{stage,submitted,sql,limit,link});
+      return true;
+    }
+    if (pool.length && current && (v?.panel!==current.panel || v.selected!==current.tab)) return fail('tab');
     if (!v) return current ? fail('tab') : null;
     const {panel,ace}=v;
     const editor=ace.env?.editor;
@@ -256,6 +294,7 @@ function editorSession(origin) {
           !/\/(?:sqllab\/export|superset\/csv)\/[\w.-]+\/?$/.test(url.pathname) ||
           url.search || url.hash) return fail('export');
       const echoes=all(area,'pre code,code').filter(el=>!el.closest('table,[role=grid],[role=row]'));
+      if (pool.length && (echoes.length!==1 || norm(echoes[0].textContent).trim()!==sql)) return fail('mismatch');
       if (echoes.length && !echoes.some(el=>norm(el.textContent).trim()===sql)) return fail('mismatch');
       if (stage && !confirmed && !echoes.length) return null;
       if (stage && !stage.exporting) return true;
@@ -329,6 +368,82 @@ export async function runPage(page,job,ask,say=console.error,checkpoint) {
   let attempted=false;
   try {
     await waitFor(()=>action('start'),10000,'No single visible SQL Lab editor panel. Finish loading the editor.');
+    if (job.parallel) {
+      const width=job.parallel;
+      requireThat(Number.isInteger(width) && width>=2 && width<=6 && job.each && !job.noExport &&
+        job.steps?.every(s=>s.kind==='select'),reasons.site);
+      const batches=[];
+      for (const step of job.steps) {
+        const last=batches.at(-1);
+        if (step.group && last?.length<width && last[0].group===step.group) last.push(step);
+        else batches.push([step]);
+      }
+      const count=batches.reduce((size,batch)=>Math.max(size,batch.length),1);
+      const activate=async lane=>{
+        await action('switch',lane);
+        await waitFor(()=>action('resume',lane),6000,reasons.tab);
+      };
+      // Reserve the existing editor plus distinct empty editors before the first submission.
+      await action('pin');
+      for (let lane=1;lane<count;lane++) {
+        await action('start');
+        requireThat(await action('new'),reasons.new);
+        await waitFor(()=>action('fresh'),6000,reasons.tab);
+        await action('pin');
+      }
+      for (let lane=0;lane<count;lane++) {
+        await activate(lane);
+        await action('results');
+        requireThat(await action('context',job.context),reasons.context);
+      }
+      const exports=new Set();
+      for (const batch of batches) {
+        const edited=new Set();
+        const deadlines=[];
+        try {
+          for (const [lane,step] of batch.entries()) {
+            await activate(lane);
+            await action('results');
+            await waitFor(()=>action('append',{sql:step.sql,limit,exporting:true}),6000,reasons.editor);
+            await action('park');
+            edited.add(lane);
+            await setLimit();
+            await action('select');
+            await waitFor(()=>action('ready'),6000,reasons.selection);
+            attempted=true;
+            requireThat(await action('run',job.context),reasons.selection);
+            deadlines.push(Date.now()+timeout);
+            await action('park');
+            say('Stage '+step.number+' submitted in editor '+(lane+1)+'.');
+          }
+          // Keep browser focus and downloads serial while SQL Lab runs the group concurrently.
+          for (const [lane,step] of batch.entries()) {
+            await activate(lane);
+            const file=await waitFor(()=>action('result'),Math.max(1,deadlines[lane]-Date.now()),reasons.stale);
+            requireThat(file?.url && !exports.has(file.url),reasons.stale);
+            exports.add(file.url);
+            await page.download(page.locator(file.selector),'stage-'+step.number+'.csv',{timeout,expectedUrl:file.url});
+            await restoreLimit();
+            await action('restore');
+            await action('park');
+            edited.delete(lane);
+          }
+          attempted=false;
+        } finally {
+          for (const lane of edited) {
+            try {
+              await activate(lane);
+              await action('restore');
+              await action('park');
+            } catch {
+              say('The editor changed. Inspect the selection and Query history locally.');
+            }
+          }
+        }
+      }
+      await activate(0);
+      return;
+    }
     if (job.steps) {
       await action('results');
       for (const step of job.steps) {

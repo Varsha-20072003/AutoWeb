@@ -1,46 +1,12 @@
-# AutoWeb 4.0.0-beta.2 | Start here
+# AutoWeb 4.0.0-beta.3 | Start here
 
 **Already installed?** Update once, verify, then launch Studio. For daily use, skip to [step 3](#3-launch-studio-any-day).
 
 [One CSV](#a-run-a-sql-file-and-download-one-csv) · [Several statements](#b-run-several-statements) · [Python](#c-run-sql-from-python) · [Scheduled Excel](#d-schedule-an-excel-report-without-code) · [Watched files](#e-process-files-as-they-arrive) · [Record a routine](#f-record-a-browser-or-windows-routine) · [Troubleshooting](#g-find-a-problem)
 
-**Release SHA-256**
+## 1. Update or install and verify
 
-```text
-70bfb5afb4a1a17b654409fb39a793c19872f743d4a120f0f7cc4230855e1ff2
-```
-
-Enter the shared notepad password only at the hidden password prompt. Compare the checksum above with the [release commit](https://github.com/Varsha-20072003/AutoWeb/commit/06e1f9792263d4d4d699053346913b346127a076).
-
-## 1. Update OR install
-
-Use Windows Command Prompt (CMD). Open the **outer folder** that contains your standalone `setup.py`. The inner `AutoWeb` folder holds the installed program. Keep your own scripts outside that inner folder.
-
-Use Python 3.10+, Node.js 22.4+ and an approved installed Edge or Chrome. No pip or npm packages are needed.
-
-If you have the outer installer from 3.1 or newer, keep it. Otherwise copy this entire file into the outer folder as [setup.py](https://github.com/Varsha-20072003/AutoWeb/blob/06e1f9792263d4d4d699053346913b346127a076/setup.py).
-
-Finish active tasks and choose **Settings → Exit runner** or exit from the tray. Closing a Studio tab leaves the runner active.
-
-If installed, run this command once.
-
-```cmd
-python setup.py update --sha256 70bfb5afb4a1a17b654409fb39a793c19872f743d4a120f0f7cc4230855e1ff2
-```
-
-**First install only** — If there is no installation yet, use this command instead of update.
-
-```cmd
-python setup.py install --sha256 70bfb5afb4a1a17b654409fb39a793c19872f743d4a120f0f7cc4230855e1ff2
-```
-
-## 2. Verify
-
-```cmd
-python setup.py verify --sha256 70bfb5afb4a1a17b654409fb39a793c19872f743d4a120f0f7cc4230855e1ff2
-```
-
-Expect **116 verified files for AutoWeb 4.0.0-beta.2**. Stop if verification fails. After an upgrade, check Approvals for jobs that need a fresh review.
+Use the [current release commands and checksum on GitHub](https://github.com/Varsha-20072003/AutoWeb/blob/main/docs/start-here.md) or Notepad 1 → Main. Close the runner before updating. Verify the installed files before starting. Work from the outer folder that contains setup.py.
 
 ## 3. Launch Studio any day
 
@@ -51,6 +17,19 @@ AutoWeb\tools\Start-AutoWeb.bat
 You can also double-click `Start-AutoWeb.bat` in the installed tools folder. Choose **Run sample** on an empty workspace. Otherwise use **Templates → First report → Use template → Save task → Save and enable**, then **Automations → Run** on that report.
 
 Open **History → Details → Show folder**. In `report.xlsx` the Data sheet should show North 36 and South 12. This example uses sample rows and needs no website.
+
+## Try Copilot
+
+Choose **Copilot → Register task** and register First report as sample. Start a manual request, download the instructions and paste the exact execute object into **Review reply**. See [the Copilot guide](copilot.md) for a complete rehearsal, CSV lookup and private connector setup. Automatic return is restricted to approved summaries.
+
+From the outer folder, check Teams without sending any message.
+
+```cmd
+cd AutoWeb
+python -m autoweb copilot setup
+python -m autoweb copilot check
+cd ..
+```
 
 ## Where to go next
 
@@ -63,7 +42,7 @@ Open **History → Details → Show folder**. In `report.xlsx` the Data sheet sh
 
 Each example starts in the outer folder in CMD. Choose the example you need. Running multiple examples against the same file can repeat a query.
 
-**How it works** — Studio saves a task with a trigger and a list of steps. The runner checks the queue and runs one task at a time. A direct SQL command runs immediately, even if the Studio queue is paused. Use one method at a time.
+**How it works** — Studio saves a task with a trigger and a list of steps. The runner can run independent tasks together. Choose Settings → Change limits to adjust parallel work. A direct SQL command runs immediately, even if the Studio queue is paused. Use one method at a time.
 
 ### A. Run a SQL file and download one CSV
 

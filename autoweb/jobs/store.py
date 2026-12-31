@@ -1,5 +1,6 @@
 """Durable per-user queue. Only the instance holding runner.lock may claim work."""
 from contextlib import contextmanager
+from calendar import monthrange
 from datetime import datetime, timedelta
 import hashlib
 import json
@@ -11,6 +12,7 @@ import stat
 import time
 import uuid
 
+from .capacity import available, capacity, resources
 from .model import RISK, VERSION, encode, fingerprint, home, require, validate
 
 
@@ -43,7 +45,24 @@ def grant(job, sha):
     return fingerprint([VERSION, job, sha, sys.executable, sys.version])
 
 
+def monthly_slot(trigger, now, offset=0):
+    local = datetime.fromtimestamp(now)
+    year, month = divmod(local.year*12 + local.month-1 + offset,12)
+    last = monthrange(year,month+1)[1]
+    day = trigger["day"]
+    hour, minute = map(int,trigger["time"].split(":"))
+    date = min(day,last) if type(day) is int else (1 if day=="first-weekday" else last)
+    slot = datetime(year,month+1,date,hour,minute)
+    if day in ("first-weekday","last-weekday"):
+        while slot.weekday()>4:
+            slot += timedelta(days=1 if date==1 else -1)
+    return slot.timestamp()
+
+
 def due_time(trigger, now, anchor):
+    if trigger["kind"]=="monthly":
+        slot = monthly_slot(trigger,now)
+        return slot if slot<=now else monthly_slot(trigger,now,-1)
     if trigger["kind"] == "interval":
         seconds = trigger["minutes"] * 60
         return anchor + int((now - anchor) // seconds) * seconds
@@ -63,6 +82,9 @@ def next_time(trigger, now, anchor):
     kind = trigger["kind"]
     if kind == "interval":
         return due_time(trigger,now,anchor) + trigger["minutes"]*60
+    if kind=="monthly":
+        slot = monthly_slot(trigger,now)
+        return slot if slot>now else monthly_slot(trigger,now,1)
     if kind not in ("daily","weekdays"):
         return None
     hour, minute = map(int,trigger["time"].split(":"))
@@ -107,6 +129,7 @@ class Store:
             CREATE INDEX IF NOT EXISTS run_finish ON runs(status,finished);
             CREATE INDEX IF NOT EXISTS recent_runs ON runs(created DESC);
             CREATE TABLE IF NOT EXISTS grants(approval TEXT PRIMARY KEY, job TEXT);
+            CREATE TABLE IF NOT EXISTS totals(run TEXT PRIMARY KEY, counts TEXT);
             CREATE TABLE IF NOT EXISTS timeline(
               run TEXT, step INTEGER, action TEXT, start REAL, end REAL, PRIMARY KEY(run,step));
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
@@ -194,7 +217,7 @@ class Store:
             require(row, "Unknown run.")
             return dict(row)
 
-    def queue(self, ident, source=None, event=None, *, expected=None, now=None):
+    def queue(self, ident, source=None, event=None, *, expected=None, now=None, expected_sha=None):
         job = self.job(ident)
         if expected:
             require(job == expected, "Job changed during scheduling.")
@@ -209,6 +232,8 @@ class Store:
         if job["trigger"]["kind"] == "watch" and not source:
             raise ValueError("Add a matching file to this job's inbox.")
         ops = {s["op"] for s in job["steps"]}
+        if "lookup" in ops:
+            require(source and Path(source).suffix.lower()==".csv", "A lookup requires a CSV file.")
         if "python" in ops:
             require(source and Path(source).suffix.lower() == ".py", "Python requires a .py source.")
         if "sql" in ops:
@@ -220,6 +245,7 @@ class Store:
         sha = digest(source) if source else ""
         if source and job["trigger"]["kind"] == "watch" and event is None:
             event = "inbox/" + sha
+        require(expected_sha is None or sha == expected_sha, "The registered input changed. Review it locally.")
         token = grant(job, sha)
         rid = uuid.uuid4().hex
         with self.db() as db:
@@ -313,7 +339,7 @@ class Store:
             try:
                 if kind == "watch":
                     error = self._watch(job, row["anchor"], now, seen)
-                elif kind in ("interval", "daily", "weekdays"):
+                elif kind in ("interval", "daily", "weekdays", "monthly"):
                     due = due_time(t,now,row["anchor"])
                     if due > row["last"]:
                         if t.get("catchup",True) or now-due < 60:
@@ -331,7 +357,7 @@ class Store:
                 elif kind == "after":
                     with self.db() as db:
                         parents = list(db.execute("""SELECT id,output FROM runs WHERE job=? AND status='done'
-                            AND finished>=? AND id NOT IN (SELECT parent FROM links WHERE child=?)""",
+                            AND coalesce(event,'') NOT LIKE 'copilot/%' AND finished>=? AND id NOT IN (SELECT parent FROM links WHERE child=?)""",
                             (t["job"],row["anchor"],ident)))
                     for p in parents:
                         try:
@@ -381,27 +407,32 @@ class Store:
                 path = self.root/"Processing"/row["id"]
                 if path.is_dir() and not path.is_symlink():
                     shutil.rmtree(path)
+                db.execute("DELETE FROM totals WHERE run=?",(row["id"],))
                 db.execute("DELETE FROM timeline WHERE run=?",(row["id"],))
                 db.execute("""UPDATE runs SET status='archived',spec='{}',source='',message='',output='',
                         approval='',sha='' WHERE id=?""",(row["id"],))
             return len(old)
 
-    def claim(self, now=None, interactive=True):
+    def claim(self, now=None, interactive=True, *, limits=None, desktop_available=True):
         now = time.time() if now is None else now
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            if db.execute("SELECT 1 FROM runs WHERE status='running'").fetchone():
+            limits = capacity(limits if limits is not None else {"workers": 1})
+            active = [resources(json.loads(r[0])) for r in db.execute("SELECT spec FROM runs WHERE status='running'")]
+            if len(active) >= limits["workers"]:
                 return
             for row in db.execute("""SELECT r.* FROM runs r JOIN jobs j ON j.id=r.job
                     WHERE j.enabled AND r.status='queued' AND NOT EXISTS
                     (SELECT 1 FROM runs x WHERE x.job=r.job AND x.status='uncertain')
-                    ORDER BY r.priority DESC,r.created,r.rowid"""):
+                    ORDER BY r.priority + CAST((? - r.created)/600 AS INTEGER) DESC,r.created,r.rowid""", (now,)):
                 job = json.loads(row["spec"])
                 expiry = job.get("expires",0)
                 if expiry and now - row["created"] >= expiry*60:
                     db.execute("UPDATE runs SET status='expired',finished=? WHERE id=?", (now,row["id"]))
                     continue
-                if not in_window(job["trigger"].get("window"),now):
+                if not desktop_available and any(s["op"]=="desktop" for s in job["steps"]):
+                    continue
+                if not available(job, active, limits) or not in_window(job["trigger"].get("window"),now):
                     continue
                 if not interactive and any(s["op"] in RISK | {"monitor"} for s in job["steps"]):
                     continue
@@ -419,6 +450,8 @@ class Store:
     def recover(self):
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            db.execute("""UPDATE runs SET status='cancelled',finished=?,message='Copilot session ended.'
+                          WHERE event LIKE 'copilot/%' AND status IN ('queued','review')""", (time.time(),))
             for row in db.execute("SELECT id,spec,sha,approval FROM runs WHERE status IN ('queued','review')"):
                 spec = json.loads(row["spec"])
                 token = grant(spec,row["sha"])

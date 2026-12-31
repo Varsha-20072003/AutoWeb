@@ -164,7 +164,7 @@ def browser_action(s,folder,rows,output,expected_hash=None):
             require(set(r)==allowed, "Unexpected fields in the exported file.")
         require(count==len(rows), "Export changed. Verify the report before delivery.")
     with Browser(s.get("browser","edge"), origins=[origin], strict=True, approvals={origin:names},
-                 profile="jobs", download_dir=folder, upload_dir=folder if op=="deliver" else None,
+                 profile=s.get("profile","jobs"), download_dir=folder, upload_dir=folder if op=="deliver" else None,
                  timeout=20000,launch_timeout=60000) as browser:
         if op == "web":
             result = browser.run_workflow(s["flow"],inputs=s.get("inputs",{}),rows=rows)
@@ -198,12 +198,17 @@ def prepare_sql(s,source,store,day):
     require(url, "Configure and review the exact SQL Lab URL in the job.")
     context = {k:s[k] for k in ("database","catalog","schema") if s.get(k)}
     # A stable path preserves the existing SQL journal across queue retries.
-    path = store.root / "Jobs" / (fingerprint([url,browser,context,steps]) + ".sql")
+    lock_key = [url,browser,context,steps]
+    if s.get("parallel",1)>1:
+        require(all(step["kind"]=="select" for step in steps), "Parallel files must contain only SELECTs.")
+        lock_key.append(text)
+    path = store.root / "Jobs" / (fingerprint(lock_key) + ".sql")
     if not path.exists():
         with path.open("x",encoding="utf-8",newline="") as stream:
             stream.write(text)
     # Comments outside statements can change without changing a CREATE journal.
-    require(parse_script(regular(path).read_text(encoding="utf-8")) == steps, "SQL snapshot changed.")
+    snapshot = regular(path).read_text(encoding="utf-8")
+    require(parse_script(snapshot) == steps and (s.get("parallel",1)==1 or snapshot==text), "SQL snapshot changed.")
     return path, steps, url, browser, context
 
 
@@ -213,7 +218,8 @@ def sql_step(s,prepared,folder):
     export = steps[-1]["kind"]=="select" or s.get("each") and any(st["kind"]=="select" for st in steps)
     result = run_script(path,s.get("limit",10),folder/"results.csv" if export else None,
                         url=url,browser=browser,allow_create=s.get("create",False),
-                        each=s.get("each",False),context=context,expected_steps=steps)
+                        each=s.get("each",False),context=context,expected_steps=steps,parallel=s.get("parallel",1),
+                        expected_hash=digest(path) if s.get("parallel",1)>1 else None)
     return result[-1] if isinstance(result,list) else result
 
 
@@ -259,8 +265,12 @@ def execute(store, ident):
                 required = s.get("required",[])
                 if isinstance(required,str):
                     required = [c.strip() for c in required.split(",") if c.strip()]
-                write_rows(output,iter_data(source),required=required,key=s.get("key"),
-                           expected_rows=s.get("expected"),safe_csv=True)
+                if output.suffix.lower()==".xlsx":
+                    from ..tools.sheets import stream_workbook
+                    stream_workbook(output, iter_data(source))
+                else:
+                    write_rows(output,iter_data(source),required=required,key=s.get("key"),
+                               expected_rows=s.get("expected"),safe_csv=True)
             elif op=="read":
                 rows = table(output or source,s.get("sheet"))
             elif op=="combine":
@@ -294,6 +304,14 @@ def execute(store, ident):
                     shutil.copyfileobj(data,stream)
                 if op=="copy":
                     output = dest
+            elif op=="lookup":
+                from .lookup import lookup
+                def submitted():
+                    nonlocal has_effect
+                    has_effect = True
+                output, counts = lookup(s, source, folder, submitted)
+                with store.db() as db:
+                    db.execute("INSERT INTO totals VALUES (?,?)", (ident, json.dumps(counts)))
             elif op=="sql":
                 from tools.sql_lab import SqlDiagnostic
                 from tools.sql_script import CreateNotApproved

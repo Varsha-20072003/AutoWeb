@@ -58,3 +58,36 @@ print(csv_path)
 ```
 
 Pass `url=` to override the local address for one invocation. For a guided, single read in a new editor, see [SQL Lab export](sql-lab-export.md).
+
+## Opt-in parallel SELECT groups
+
+One controller owns a single SQL Lab page. The default remains sequential. Parallel mode uses the existing active editor and additional empty query editors within that page. It never closes unrelated tabs. SQL Lab may keep newly created editors after the run. Only use this feature for independent, approved read-only statements.
+
+From the installed AutoWeb folder in CMD, configure the approved URL once if needed. Then, only with permission to submit three synthetic SELECTs, run the pilot.
+
+```cmd
+python tools\sql_script.py --test-parallel --parallel 3 --browser edge
+```
+
+The pilot checks unique random values in three numbered CSV files. The receipt lasts seven days for this URL, browser and release. A failing rerun invalidates the old pilot. You can test widths 2 through 6. Limit concurrency to your site's permitted workload. If your site cannot prove the exact SQL echo, stable editor identity or fresh export link, keep one editor.
+
+Mark complete statements with these standalone comments. Include the final semicolon in each group.
+
+```sql
+SELECT 1 AS before_group;
+-- autoweb:parallel start
+SELECT 2 AS a;
+SELECT 3 AS b;
+SELECT 4 AS c;
+-- autoweb:parallel end
+SELECT 5 AS after_group;
+```
+
+Save as checks.sql beside the outer setup.py. From the installed folder, first inspect the groups offline and then run only if approved.
+
+```cmd
+python tools\sql_script.py ..\checks.sql --parallel 3 --each --plan
+python tools\sql_script.py ..\checks.sql --parallel 3 --each --out ..\checks.csv --browser edge
+```
+
+Expect checks-1.csv through checks-5.csv in statement order. Within each group, AutoWeb dispatches up to the chosen width before collecting that batch. Downloads are serialized and results must match their exact SQL. AutoWeb restores the original editor contents when still safe. It stops on unexpected changes and never automatically resubmits. Check query history for every submitted stage on failure. There is no automatic cancellation of remote SQL. Files containing CREATE stages must stay sequential. Studio's SQL step uses the same markers, per-statement export and pilot requirement. The standalone CSV lookup creates groups automatically when you choose a verified width above one.

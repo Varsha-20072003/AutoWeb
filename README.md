@@ -1,4 +1,4 @@
-# AutoWeb 4.0.0-beta.2
+# AutoWeb 4.0.0-beta.3
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
@@ -6,23 +6,14 @@ Drive a locally installed Chrome or Edge browser from Python or JavaScript. One 
 
 ### Current three-note release
 
-[AutoWeb 4.0.0-beta.2 · 116 files · release commit 06e1f97](https://github.com/Varsha-20072003/AutoWeb/commit/06e1f9792263d4d4d699053346913b346127a076)
+See [the published Windows guide](https://github.com/Varsha-20072003/AutoWeb/blob/main/docs/start-here.md) for the current release commit, verified SHA-256 and copyable installation commands.
 
-**Trusted release SHA-256**
+## What changed in beta 3
 
-```text
-70bfb5afb4a1a17b654409fb39a793c19872f743d4a120f0f7cc4230855e1ff2
-```
-
-For an existing installation, finish running tasks and exit the runner. Use CMD in the outer folder containing `setup.py`. Run one command at a time and launch Studio only after verification succeeds.
-
-```cmd
-python setup.py update --sha256 70bfb5afb4a1a17b654409fb39a793c19872f743d4a120f0f7cc4230855e1ff2
-python setup.py verify --sha256 70bfb5afb4a1a17b654409fb39a793c19872f743d4a120f0f7cc4230855e1ff2
-AutoWeb\tools\Start-AutoWeb.bat
-```
-
-Keep your outer installer if it is version 3.1 or newer. For an older installer, replace just the outer [setup.py](https://github.com/Varsha-20072003/AutoWeb/blob/06e1f9792263d4d4d699053346913b346127a076/setup.py). For a first install, follow the [installation steps](docs/start-here.md#1-update-or-install). The digest above identifies the published package at its release commit. Later documentation edits on `main` do not change that package.
+- [Copilot in Studio](docs/copilot.md) adds one-request permissions, a generated instructions document, manual JSON handoff and verified private chat pilots. Choose up to five rounds. Local jobs keep their existing approval checks.
+- **Build a SQL lookup** matches text IDs from a local CSV using a reviewed SELECT and produces a reconciled Excel workbook. Report rows remain local.
+- [Parallel SELECT groups](docs/sql-script.md#opt-in-parallel-select-groups) require a separate compatibility test. Normal SQL scripts keep their existing order.
+- [Worker limits](docs/runner.md#working-with-saved-tasks), per-run stop controls, monthly scheduling and streaming Excel exports are available in Studio. No new packages are required.
 
 ## What changed in beta 2
 

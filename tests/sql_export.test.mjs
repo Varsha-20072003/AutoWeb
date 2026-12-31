@@ -196,3 +196,18 @@ test('export each SELECT uses distinct fresh links, and context mismatches stop 
   assert.deepEqual(requests,['/api/v1/sqllab/export/stage1/','/api/v1/sqllab/export/stage2/']);
   for (const n of [1,2]) assert.ok(existsSync(target.replace('result.csv','stage-'+n+'.csv')));
 });
+
+test('parallel SELECT groups verify editor, SQL echo, unique CSV, order and restoration',async t=>{
+  const {run,page,requests}=await fixture(t,'sql-parallel.html');
+  const steps=[1,2,3,4].map(number=>({number,sql:'SELECT '+number,kind:'select',group:number<=3?1:null}));
+  await run('ok',{steps,parallel:3,each:true});
+  const {result}=await page.send('Runtime.evaluate',{returnByValue:true,expression:
+    '({job,sql:[...document.querySelectorAll(".ace_editor")].map(x=>x.env.editor.getValue())})'});
+  assert.equal(result.value.job.peak,3);
+  assert.deepEqual(result.value.job.starts,['1','2','3','4']);
+  assert.equal(result.value.job.ends.at(-1),'4');
+  assert.deepEqual(result.value.sql,['original','','']);
+  assert.deepEqual(requests,steps.map(s=>'/api/v1/sqllab/export/lane'+s.number+'/'));
+  await assert.rejects(run('wrong',{steps,parallel:3,each:true}),/differs/);
+  assert.equal(requests.length,4);
+});

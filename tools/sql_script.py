@@ -1,5 +1,8 @@
 """Run reviewed SQL Lab statements in order using one active editor."""
 import argparse
+import csv
+import secrets
+import time
 from contextlib import contextmanager
 import hashlib
 import json
@@ -188,11 +191,96 @@ class Journal:
         _save(self.path, self.data)
 
 
+def parallel_groups(text):
+    """Recognize standalone marker comments only at statement boundaries."""
+    groups = {}
+    active = None
+    number = 0
+    pending = False
+    for match in TOKEN.finditer(text.replace("\r\n","\n").replace("\r","\n")):
+        token = match.group()
+        if token.startswith("--"):
+            if not token.lower().startswith("-- autoweb:parallel"):
+                continue
+            prefix = match.string[match.string.rfind("\n",0,match.start())+1:match.start()]
+            if pending or prefix.strip():
+                raise ValueError("Put parallel markers on separate lines after a statement terminator.")
+            if token.strip()=="-- autoweb:parallel start" and active is None:
+                active = number+1
+            elif token.strip()=="-- autoweb:parallel end" and active and number>=active:
+                active = None
+            else:
+                raise ValueError("Check parallel group markers and end each SELECT with a semicolon.")
+        elif token.isspace() or token.startswith("/*"):
+            continue
+        elif token==";":
+            if pending:
+                number += 1
+                if active:
+                    groups[number] = active
+            pending = False
+        else:
+            pending = True
+    if active:
+        raise ValueError("Missing parallel end marker.")
+    return groups
+
+
+def _pilot_path(url,browser):
+    version = (Path(__file__).resolve().parents[1]/"VERSION").read_text().strip()
+    key = hashlib.sha256(json.dumps([site(url),browser,version]).encode()).hexdigest()
+    return CONFIG.parent/"parallel"/(key+".json")
+
+
+def verified_width(url,browser,width):
+    path = _pilot_path(url,browser)
+    if path.is_file():
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if 0<=time.time()-data["verified"]<=7*86400 and width<=data["width"]:
+            return
+    raise ValueError("Run --test-parallel on this browser and SQL Lab site at the requested width first.")
+
+
+def test_parallel(url, browser="edge", width=3, timeout=90):
+    """Match each known literal SELECT to its original editor."""
+    if type(width) is not int or not 2<=width<=6 or browser not in ("edge","chrome","chromium"):
+        raise ValueError("Choose a supported browser and 2 to 6 editors.")
+    if not url:
+        url = json.loads(CONFIG.read_text(encoding="utf-8"))["url"]
+    url = site(url)
+    receipt = _pilot_path(url,browser)
+    receipt.unlink(missing_ok=True)
+    tags = [secrets.token_hex(12) for _ in range(width)]
+    steps = [dict(number=i,kind="select",sql=f"SELECT '{tag}' AS autoweb_probe",group=1)
+             for i,tag in enumerate(tags,1)]
+    job = dict(steps=steps,limit=10,url=url,browser=browser,reuse=True,yes=True,prepare=False,
+               timeout=timeout*1000,noExport=False,each=True,context={},parallel=width)
+    with tempfile.TemporaryDirectory() as folder:
+        files = _run_export(job, Path(folder)/"check.csv")
+        for tag,path in zip(tags,files,strict=True):
+            with path.open(encoding="utf-8-sig",newline="") as stream:
+                reader = csv.reader(stream,strict=True)
+                if (next(reader,None)!=["autoweb_probe"] or next(reader,None)!=[tag]
+                        or next(reader,None) is not None):
+                    raise ValueError("SQL Lab returned the wrong editor result. Parallel mode remains disabled.")
+    _save(receipt,dict(width=width,verified=time.time()))
+    print("Verified",width,"independent SQL Lab editors for seven days.")
+
+
 def run_script(path, limit=10, output=None, *, url=None, browser="edge", allow_create=False,
-               timeout=900, plan=False, completed=(), retry=None, each=False, context=None, expected_steps=None):
+               timeout=900, plan=False, completed=(), retry=None, each=False, context=None, expected_steps=None, parallel=1, expected_hash=None):
     """Run ordered stages in the dedicated browser profile. Export the final SELECT or all SELECTs with each=True."""
     path = Path(path).resolve()
-    steps = parse_script(path.read_text(encoding="utf-8-sig"))
+    raw = path.read_bytes()
+    if expected_hash and hashlib.sha256(raw).hexdigest()!=expected_hash:
+        raise ValueError("Parallel SQL snapshot changed.")
+    text = raw.decode("utf-8-sig")
+    steps = parse_script(text)
+    if type(parallel) is not int or not 1<=parallel<=6:
+        raise ValueError("Choose 1 to 6 SQL editors.")
+    groups = parallel_groups(text) if parallel>1 else {}
+    if groups and (not each or any(st["kind"]!="select" for st in steps)):
+        raise ValueError("Parallel groups require --each and a SELECT-only file.")
     if expected_steps is not None and steps != expected_steps:
         raise ValueError("The reviewed SQL changed. No statements were submitted.")
     if type(each) is not bool:
@@ -203,7 +291,8 @@ def run_script(path, limit=10, output=None, *, url=None, browser="edge", allow_c
     creates = any(s["kind"] == "create" for s in steps)
     if plan:
         for step in steps:
-            print(f"Stage {step['number']}  {step['kind'].upper()}")
+            group = groups.get(step["number"])
+            print(f"Stage {step['number']}  {step['kind'].upper()}" + (f"  Group {group}" if group else ""))
         if each:
             print("Numbered CSV exports", sum(step["kind"] == "select" for step in steps))
         else:
@@ -239,6 +328,10 @@ def run_script(path, limit=10, output=None, *, url=None, browser="edge", allow_c
             return
         job = dict(steps=todo, limit=limit, url=url, browser=browser, reuse=True, yes=True,
                    prepare=False, timeout=timeout*1000, noExport=no_export, each=each, context=context or {})
+        if groups:
+            verified_width(url,browser,parallel)
+            job["parallel"] = parallel
+            job["steps"] = [dict(st,group=groups.get(st["number"])) for st in todo]
         return _run_export(job, output, journal.checkpoint if creates else None)
 
 
@@ -246,6 +339,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("file", nargs="?", type=Path)
     cli.add_argument("--limit", type=int, choices=LIMITS, default=10)
+    cli.add_argument("--parallel",type=int,choices=range(1,7),help="Editors for explicitly marked SELECT groups")
     cli.add_argument("--each", action="store_true", help="Export each SELECT to a numbered CSV")
     cli.add_argument("--out", dest="output")
     cli.add_argument("--browser", choices=("edge", "chrome", "chromium"), default="edge")
@@ -253,12 +347,19 @@ def main():
     cli.add_argument("--url", help="Approved SQL Lab address for this invocation")
     cli.add_argument("--allow-create", action="store_true", help="Permit reviewed CREATE TABLE AS stages")
     mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--test-parallel",action="store_true",help="Run synthetic SELECTs and verify separate CSV receipts")
     mode.add_argument("--configure", action="store_true", help="Save --url locally without running SQL")
     mode.add_argument("--plan", action="store_true", help="List steps offline without submitting")
     mode.add_argument("--completed", type=int, nargs="+", default=(), help="Record verified existing CREATE stages only")
     mode.add_argument("--retry", type=int, help="Clear a pending stage after verifying it had no effect")
     args = vars(cli.parse_args())
     path = args.pop("file")
+    if args.pop("test_parallel"):
+        if path or args["output"] or args["allow_create"]:
+            cli.error("Test parallel editors separately from work files.")
+        test_parallel(args["url"],args["browser"],3 if args["parallel"] is None else args["parallel"])
+        return
+    args["parallel"] = args["parallel"] or 1
     if args.pop("configure"):
         if path:
             cli.error("Configure the URL separately from running a file.")

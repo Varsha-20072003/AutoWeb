@@ -6,11 +6,18 @@
 2. Click **Run sample**. After the run shows **done**, open **Details** and **Show folder**. Open report.xlsx. Data contains North with 36 and South with 12. The sample uses three invented records.
 3. Choose **New task**. Pick a template, record a task or start blank. Reusing a template suggests another ID. Review the name and ID before saving. Relative files are resolved under the local workspace shown in Settings. Use Browse on Windows for other approved local paths.
 4. Expand each action. Drag or move actions, preview the step list, then save disabled or enabled. Preview checks the definition offline. It cannot test database permissions, UI availability, code safety or live effects.
-5. Use **Automations → Run** for a one-off job. Watched tasks scan for matching files. Review any request in **Approvals**. **History → Details** shows each completed step and output folder. Pause holds future jobs. **Stop all** interrupts the worker and pauses the queue. **Settings → Exit runner** stops monitoring. Closing Studio leaves monitoring active.
+5. Use **Automations → Run** for a one-off job. Watched tasks scan for matching files. Review any request in **Approvals**. **History → Details** shows each completed step and output folder. Pause holds future jobs. **Stop all** interrupts all workers and pauses the queue. **Settings → Exit runner** stops monitoring. Closing Studio leaves monitoring active.
 
 A browser controls its own named profile. Finish approved sign-in yourself. The existing browser debugger is available with `python -m autoweb studio edge` and has a separate session lifetime. Use it for browser breakpoints, selector suggestions and batch recovery.
 
 ## Working with saved tasks
+
+**Settings → Change limits** controls independent jobs. The defaults are four workers in total, two file jobs, two website jobs and one Python process. You can select up to eight workers, four file jobs, four website jobs and two Python processes. Use one worker for strict ordering. Each job ID runs once at a time. Jobs sharing a browser profile wait for each other. Assign jobs- followed by a short lowercase name to start an independent browser profile. A different profile may require a new approved sign-in. SQL Lab uses one controller with [optional parallel SELECT groups](sql-script.md#opt-in-parallel-select-groups). Desktop work runs alone and waits for live chat sessions.
+
+Older queued jobs earn a priority point every ten minutes. **History → Details → Stop this run** interrupts only that worker. Check for side effects before repeating work. **Monthly** allows a day number, the final day, first weekday or last weekday. Short months use their final day when necessary. Weekdays exclude weekends. Local holidays are not inferred.
+
+Use **Stream and validate a large table** with a CSV, TSV or JSONL source and an XLSX output to write literal cells without buffering the workbook. Data sheets split after 1,048,575 records. Use CSV or JSONL output for additional stream validation fields. The small workbook reader has its own size limits.
+
 
 **Schedule** shows the next calendar slot in local time. The actual start can move later if the queue is paused or busy, a recorder is open, the desktop is locked, or the task has a run window or needs approval. Event triggers such as file changes have no predicted time. For jobs that follow a successful task, open **Prerequisite** and run that task first.
 
@@ -22,13 +29,16 @@ A browser controls its own named profile. Finish approved sign-in yourself. The 
 
 Choose **Templates → Copilot SQL assistant**. Set the full SQL Lab page, Edge or Chrome and row limit. Leaving the page blank uses your saved SQL Lab configuration when the job is saved. Choose a dedicated inbox, for example the default Inbox under Settings. Save and enable. Write one UTF-8 file named demo.sql containing `SELECT 1 AS demo;`. Place it in that inbox and wait for **Approvals**. Check the entire file, site and destination. Start with **Approve once**. Check the CSV before using any work data.
 
-- SQL Lab uses one existing active editor. It appends a statement, selects exactly the appended range, checks Run selection and submits one stage at a time. It sets the requested LIMIT for each stage and restores it after the last. A result limit cannot constrain the cost or write volume of CREATE.
+- By default SQL Lab uses one existing active editor. It appends a statement, selects exactly the appended range, checks Run selection and submits one stage at a time. It sets the requested LIMIT for each stage and restores it after the last. A result limit cannot constrain the cost or write volume of CREATE.
 - SELECT, WITH … SELECT and reviewed CREATE TABLE AS SELECT stages are supported. New templates start with CREATE off. Enable CREATE only for approved writes. Select **Export each SELECT** for numbered CSVs. Otherwise only a final SELECT exports. Empty exports fail closed. A following data action uses the last exported table.
 - In a job SQL file, use `DATE '{{today}}'` or `DATE '{{yesterday}}'` for local calendar dates. The date is the local date of the original queued run, including after a wait or retry. Check it in Details. Queue a fresh run to use a new date. Optional database, catalog and schema fields verify visible selections where the site exposes the matching controls. A mismatch stops the job. Leave them blank to use the current context and fully qualify table names.
 - Every different downloaded file requires a new review. For a recurring report use **Daily SQL report** with a fixed file, or an interval or weekday trigger. Check the job timeout for long scripts.
 - The stable query snapshot lives in Jobs. For a pending CREATE, check database history and the table. Use the matching snapshot and exact URL/browser with the [SQL reconciliation commands](sql-script.md). Resolving a queue entry alone does not clear a pending database stage.
 
 ## Python and Copilot
+
+For the **Copilot** page, see [request setup, synthetic checks and CSV reconciliation](copilot.md). Start in manual mode. Teams and web automation require site-specific controls and a successful test. Keep the input files and result rows local.
+
 
 The Python assistant template watches *.py. AutoWeb checks the bytes, shows the source and requires an explicit decision. Approve once or trust that exact revision under this job. The interpreter runs in isolated mode with a reduced environment and the new output folder as its current directory. Standard output and errors stay there. The script still has your Windows permissions and can access network services. Never trust code you cannot review. Sidecar imports and interactive prompts are unsuitable for these jobs.
 

@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = (ROOT / "VERSION").read_text().strip()
-TRIGGERS = ("manual", "watch", "interval", "daily", "weekdays", "startup", "after", "application")
+TRIGGERS = ("manual", "watch", "interval", "daily", "weekdays", "monthly", "startup", "after", "application")
 BROWSERS = ("edge", "chrome", "chromium")
 LIMITS = (10, 100, 1000, 10000, 100000, 1000000, 2000000)
 DESKTOP = ("launch", "focus", "wait", "move", "minimize", "maximize", "restore", "close",
@@ -33,19 +33,20 @@ ACTIONS = {
     "split": ("Split into smaller CSV files", "size"),
     "archive": ("Archive a copy of the input", ""),
     "copy": ("Copy the input with a new name", "name"),
-    "sql": ("Run reviewed SQL in SQL Lab", "url browser limit create each database catalog schema"),
+    "lookup": ("Match a CSV against reviewed SQL and export Excel", "url browser database catalog schema template key batch parallel name"),
+    "sql": ("Run reviewed SQL in SQL Lab", "url browser limit create each parallel database catalog schema"),
     "python": ("Run reviewed Python with your account permissions", "args"),
-    "monitor": ("Check visible website text", "url browser css contains"),
-    "download": ("Download from an approved page", "url browser css name"),
-    "web": ("Run a recorded browser workflow", "browser flow inputs approvals"),
+    "monitor": ("Check visible website text", "url browser profile css contains"),
+    "download": ("Download from an approved page", "url browser profile css name"),
+    "web": ("Run a recorded browser workflow", "browser profile flow inputs approvals"),
     "desktop": ("Control an approved Windows application", "action app title control value x y width height endX endY dpi"),
     "delay": ("Wait for a fixed number of seconds", "seconds"),
     "guard": ("Skip steps when a row count check fails", "minimum skip"),
     "handoff": ("Prepare a local Copilot return packet", "destination message"),
     "deliver": ("Send a reviewed report to a pinned web conversation",
-                "url account accountSelector fileSelector attachmentSelector messageSelector sendSelector receiptSelector message browser allowedColumns"),
+                "url account accountSelector fileSelector attachmentSelector messageSelector sendSelector receiptSelector message browser profile allowedColumns"),
 }
-RISK = {"sql", "python", "desktop", "web", "download", "deliver"}
+RISK = {"lookup", "sql", "python", "desktop", "web", "download", "deliver"}
 DATA = (".csv", ".tsv", ".xlsx", ".json", ".jsonl", ".sqlite", ".sqlite3")
 
 
@@ -122,10 +123,13 @@ def _validate(job):
     kind = t["kind"]
     options = {"watch":{"folder","pattern"}, "interval":{"minutes","catchup"},
                "daily":{"time","catchup","days"}, "weekdays":{"time","catchup","days"},
-               "after":{"job"}, "application":{"app"}}
+               "monthly":{"time","catchup","day"},"after":{"job"}, "application":{"app"}}
     require(set(t) <= {"kind","window"} | options.get(kind,set()), "Unexpected trigger setting.")
     require(type(t.get("catchup",True)) is bool, "Catch-up requires a checkbox or JSON boolean.")
-    if kind in ("daily", "weekdays"):
+    if kind=="monthly":
+        require(integer(t.get("day"),1,31) or t.get("day") in ("first-weekday","last-weekday","last"),
+                "Use a day of month or choose first-weekday, last-weekday or last.")
+    if kind in ("daily", "weekdays", "monthly"):
         require(re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", t.get("time", "")), "Use a local time in HH:MM.")
     if "days" in t:
         require(isinstance(t["days"],list) and t["days"] and all(integer(d,0,6) for d in t["days"]), "Choose weekdays 0 to 6.")
@@ -159,6 +163,9 @@ def _validate(job):
             fields = s["required"]
             require(isinstance(fields,str) or isinstance(fields,(list,tuple)) and
                     all(isinstance(key,str) and key.strip() for key in fields), "List the required column names.")
+        if "profile" in s:
+            require(isinstance(s["profile"], str) and re.fullmatch(r"jobs(?:-[a-z0-9_-]{1,40})?",s["profile"]),
+                    "Use jobs or a dedicated jobs- profile name.")
         if op=="read":
             require(readable, "Choose an input file or a preceding table download or export.")
         if op in ("stream", "sql", "python", "copy", "archive"):
@@ -175,10 +182,20 @@ def _validate(job):
             else:
                 require(name.lower().endswith(DATA + (".pdf", ".txt")), "Choose an approved document type.")
         if op == "stream":
-            require(filename(s.get("name")).lower().endswith((".csv",".tsv",".jsonl")), "Stream to CSV, TSV or JSONL.")
+            require(filename(s.get("name")).lower().endswith((".csv",".tsv",".jsonl",".xlsx")), "Stream to CSV, TSV, JSONL or XLSX.")
+            if s["name"].lower().endswith(".xlsx"):
+                require(not any(k in s for k in ("key","expected","required")), "Use CSV or JSONL for extra stream checks.")
         if op == "guard":
             require(integer(s.get("minimum")) and integer(s.get("skip"),1,len(steps)-i-1),
                     "Set a minimum row count and select how many following steps to skip.")
+        if "parallel" in s:
+            require(integer(s["parallel"],1,6) and (op=="lookup" or s["parallel"]==1 or
+                    (s.get("each") and not s.get("create"))),
+                    "Use 1–6 editors. Select per-statement export and disable CREATE for parallel SQL.")
+        if op == "lookup":
+            from .lookup import validate_lookup
+            require(source and len(steps)==1, "Use a single lookup step with a CSV input.")
+            validate_lookup(s)
         if op == "sql":
             require(type(s.get("limit",10)) is int and s.get("limit", 10) in LIMITS and type(s.get("create", False)) is bool,
                     "Choose an exact SQL Lab limit and explicitly enable CREATE when required.")
@@ -210,7 +227,7 @@ def _validate(job):
         if op == "deliver":
             require(i>0 and steps[i-1]["op"]=="export" and steps[i-1]["name"].lower().endswith((".csv",".tsv",".jsonl"))
                     and isinstance(s.get("allowedColumns"),str), "Export a CSV, TSV or JSONL immediately before delivery. List approved columns.")
-            require(i == len(steps)-1 and all(s.get(k) for k in ACTIONS[op][1].split() if k != "browser")
+            require(i == len(steps)-1 and all(s.get(k) for k in ACTIONS[op][1].split() if k not in ("browser","profile"))
                     and urlsplit(s["url"]).path.strip("/") and s["url"].startswith("https://"),
                     "Pin the exact work conversation, account, attachment and receipt controls.")
         if op == "desktop":

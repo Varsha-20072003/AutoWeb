@@ -9,10 +9,13 @@ __all__ = ["Browser", "Page", "Locator", "AsyncBrowser", "AsyncPage", "AsyncLoca
 
 
 def __getattr__(name):
+    if name == "CopilotSession":
+        from .jobs.copilot import CopilotSession
+        return CopilotSession
     if name == "Job":
         from .jobs.model import Job
         return Job
     raise AttributeError(name)
 
 
-__all__.append("Job")
+__all__.extend(["Job","CopilotSession"])

@@ -6,6 +6,9 @@ from .bridge import AutoWebError, engine_env, node_command
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:2] == ["copilot"]:
+            from .jobs.copilot import main
+            sys.exit(main(sys.argv[2:]))
         if sys.argv[1:2] in (["start"], ["jobs"], ["describe"]) or sys.argv[1:] == ["doctor", "--json"]:
             from .jobs.runner import main
             sys.exit(main(sys.argv[1:]))

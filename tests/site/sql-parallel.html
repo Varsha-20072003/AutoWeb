@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>.ace_editor {width:400px;height:80px}</style>
+<div role="tablist" id="strip"><button class="ant-tabs-nav-add">+</button></div>
+<script>
+const mode=new URLSearchParams(location.search).get('mode');
+const job=window.job={starts:[],ends:[],peak:0,active:0};
+let index=0;
+class Range {
+  clone(){return Object.assign(new Range(),this)}
+  setStart(row,column){this.start={row,column}}
+  setEnd(row,column){this.end={row,column}}
+}
+function add(){
+  const n=++index, panel=document.createElement('div'), tab=document.createElement('button');
+  panel.id='panel'+n;
+  panel.setAttribute('role','tabpanel');
+  panel.innerHTML='<div class="ace_editor"></div><button class="run">Run</button><button class="limit">LIMIT:10</button>'+
+    '<div role="tablist"><button role="tab" aria-selected="true" aria-controls="area'+n+'">Results</button></div>'+
+    '<div role="tabpanel" id="area'+n+'"></div>';
+  document.body.append(panel);
+  tab.setAttribute('role','tab');
+  tab.setAttribute('aria-controls',panel.id);
+  tab.textContent='Query '+n;
+  strip.append(tab);
+  tab.onclick=()=>{
+    for(const t of strip.querySelectorAll('[role=tab]')){
+      t.setAttribute('aria-selected',String(tab===t));
+      document.getElementById(t.getAttribute('aria-controls')).hidden=t!==tab;
+    }
+  };
+  tab.click();
+  const run=panel.querySelector('.run'), limit=panel.querySelector('.limit'), area=panel.lastChild;
+  let sql=n===1?'original':'', selection='';
+  const editor={
+    getValue:()=>sql,getSelectedText:()=>selection,focus(){},
+    getSelectionRange:()=>new Range(),
+    session:{
+      getLength:()=>sql.split('\n').length,getLine:i=>sql.split('\n')[i],
+      insert(start,text){sql+=text;return {row:this.getLength()-1,column:sql.split('\n').at(-1).length}},
+      remove(r){sql=sql.slice(0,r.start.column)}
+    },
+    selection:{setRange(r){selection=r.start?sql.split('\n').slice(r.start.row).join('\n'):'';run.textContent=selection?'Run selection':'Run'}}
+  };
+  panel.firstChild.env={editor};
+  limit.onclick=()=>{
+    const menu=document.createElement('div');
+    menu.setAttribute('role','menu');
+    for(const value of [10,1000]){
+      const el=document.createElement('button');
+      el.textContent=value;
+      el.setAttribute('role','menuitem');
+      el.onclick=()=>{limit.textContent='LIMIT:'+value;menu.remove()};
+      menu.append(el);
+    }
+    document.body.append(menu);
+  };
+  run.onclick=()=>{
+    const id=selection.split(' ').at(-1);
+    job.starts.push(id);
+    job.peak=Math.max(job.peak,++job.active);
+    run.textContent='Stop';
+    area.replaceChildren();
+    function complete(){
+      if (job.starts.length<3) return setTimeout(complete,25);
+      job.ends.push(id);
+      job.active--;
+      run.textContent='Run selection';
+      limit.textContent='LIMIT:10';
+      area.innerHTML='<code></code><a href="/api/v1/sqllab/export/lane'+id+'/">Download to CSV</a>';
+      area.firstChild.textContent=mode==='wrong'?'SELECT unexpected':selection;
+    }
+    setTimeout(complete,id==='1'?400:25);
+  };
+}
+document.querySelector('.ant-tabs-nav-add').onclick=add;
+add();
+</script>

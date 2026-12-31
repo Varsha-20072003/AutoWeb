@@ -22,6 +22,9 @@ class Studio:
         self.started = False
         self.lock = threading.Lock()
         runner.cancel_recorder = self.cancel_recorder
+        from .copilot import Assistant
+        if not runner.copilot:
+            runner.copilot = Assistant(runner)
 
     def cancel_recorder(self):
         with self.lock:
@@ -30,10 +33,21 @@ class Studio:
     def dispatch(self, action, data):
         r, store = self.runner,self.store
         ident = data.get("id")
+        if action=="copilot":
+            return r.copilot.dispatch(data)
+        if action=="cancelRun":
+            r.cancel(ident)
+            return True
+        if action=="capacity":
+            from .capacity import capacity
+            with r.lock:
+                r.limits = store.setting("capacity",capacity(data["limits"]))
+                r.wake.set()
+                return r.limits
         if action=="init":
             return dict(**describe(),templates=templates(),capabilities=r.info)
         if action=="state":
-            return dict(**store.state(),alert=r.alert,hotkey=r.hotkey,interactive=r.interactive,
+            return dict(**store.state(),capacity=r.limits,copilot=r.copilot.status(),alert=r.alert,hotkey=r.hotkey,interactive=r.interactive,
                         tray=r.has_tray,recording=bool(r.recording),captures=len(r.captures),
                         recorderBrowser=self.browser_name,recorderStarted=self.started)
         if action=="plan":
@@ -113,8 +127,8 @@ class Studio:
             selected = next((w for w in desktop.windows() if w["hwnd"]==data["hwnd"]),None)
             require(selected, "The window closed. Refresh the window list and choose again.")
             with r.lock:
-                require(not r.worker and not r.recording and not r.browser_recording,
-                        "Finish the current run or recording first.")
+                require(not r.worker and not r.recording and not r.browser_recording and not r.copilot.live,
+                        "Finish the current run, recording or live chat session first.")
                 r.captures = []
                 r.recording = (selected,data["named"] is True)
                 r.alert = "Capture active. Hover over a control and press Ctrl+Alt+F8."
@@ -135,8 +149,8 @@ class Studio:
                     require(data["browser"] in ("edge","chrome","chromium"), "Choose a browser.")
                     origin = web_url(data["url"])
                     with r.lock:
-                        require(not r.worker and not r.recording and not r.browser_recording,
-                                "Finish the current run or recording first.")
+                        require(not r.worker and not r.recording and not r.browser_recording and not r.copilot.live,
+                                "Finish the current run, recording or live chat session first.")
                         r.browser_recording = True
                     try:
                         self.browser = Browser(data["browser"],profile="jobs",origins=[origin]).start()
