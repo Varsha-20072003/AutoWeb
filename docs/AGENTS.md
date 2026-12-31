@@ -46,6 +46,10 @@ One process owns the queue. A worker must wait for its GO line while the parent 
 4. Run the full validation command in the operating guide. The dashboard test uses a temporary local server and a disposable headless browser. Browser and SQL tests run against local fixtures. A skipped Windows test is outstanding evidence.
 5. Review the staged file list. The root AGENTS.md stays in Git for repository tools. The installer includes this guide under docs to stay compatible with the existing path allowlist. See [distribution](distribution.md). Keep the managed installation separate from user jobs.
 
+## Note maintenance
+
+The live notepads should contain one verified release and current instructions. Read [the publication checklist](distribution.md#maintainers) on every release. Keep the named installer tabs intact, remove only recognized superseded parts after complete verification, and replace obsolete guide text in place. Keep diagnostics and user tabs separate. The release commit is the source for the published digest. Link that commit from the README and [Windows guide](start-here.md) after publication.
+
 ## Roadmap and release gate
 
 Before stable, run the Windows matrix in the operating guide and a 24-hour soak, verify memory and cold-start targets, and confirm the supported Copilot UI on an approved test account. Test alternative DPI, window positions, sleep, sign-in and endpoint policies. Prioritize verified native adapters over expanding coordinate replay. The next connectors need app-specific destination identity and receipt fixtures. Keep the local packet fallback available. Full-fidelity Excel formatting, arbitrary Python-to-visual conversion, background recording of keyboard input and unattended login are outside this beta.

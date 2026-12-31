@@ -2,7 +2,27 @@
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
-**Upgrading from 3.0.x** requires the new outer `setup.py` once. The 3.1 installer reads the new release tabs and retains access to older releases. See [distribution](docs/distribution.md).
+**[Start here on Windows](docs/start-here.md)** for a first install, updates and worked examples. Try [SQL to CSV](docs/start-here.md#a-run-a-sql-file-and-download-one-csv), [multi-stage scripts](docs/start-here.md#b-run-several-statements), [Python](docs/start-here.md#c-run-sql-from-python), [scheduled Excel reports](docs/start-here.md#d-schedule-an-excel-report-without-code) or [browser and Windows recording](docs/start-here.md#f-record-a-browser-or-windows-routine).
+
+### Current three-note release
+
+[AutoWeb 4.0.0-beta.2 · 116 files · release commit 06e1f97](https://github.com/Varsha-20072003/AutoWeb/commit/06e1f9792263d4d4d699053346913b346127a076)
+
+**Trusted release SHA-256**
+
+```text
+70bfb5afb4a1a17b654409fb39a793c19872f743d4a120f0f7cc4230855e1ff2
+```
+
+For an existing installation, finish running tasks and exit the runner. Use CMD in the outer folder containing `setup.py`. Run one command at a time and launch Studio only after verification succeeds.
+
+```cmd
+python setup.py update --sha256 70bfb5afb4a1a17b654409fb39a793c19872f743d4a120f0f7cc4230855e1ff2
+python setup.py verify --sha256 70bfb5afb4a1a17b654409fb39a793c19872f743d4a120f0f7cc4230855e1ff2
+AutoWeb\tools\Start-AutoWeb.bat
+```
+
+Keep your outer installer if it is version 3.1 or newer. For an older installer, replace just the outer [setup.py](https://github.com/Varsha-20072003/AutoWeb/blob/06e1f9792263d4d4d699053346913b346127a076/setup.py). For a first install, follow the [installation steps](docs/start-here.md#1-update-or-install). The digest above identifies the published package at its release commit. Later documentation edits on `main` do not change that package.
 
 ## What changed in beta 2
 
@@ -95,19 +115,7 @@ cd AutoWeb
 python -m autoweb doctor edge
 ```
 
-**Online installer** — From a new folder containing only the trusted release copy of `setup.py`, run these commands.
-
-```powershell
-python setup.py doctor
-python setup.py install
-python setup.py verify
-cd AutoWeb
-python -m autoweb doctor edge
-```
-
-**Upgrading an installed copy** • Place the new pinned installer in the directory containing your AutoWeb folder. Run `python setup.py update` instead of install, then verify. Run Git operations separately in development checkouts.
-
-The release installer prompts for the shared note password. It checks an embedded release digest before writing files. The **source** copy of setup.py requires a trusted digest supplied separately. See [Distribution](docs/distribution.md). If you already have a checkout, skip installation and run the final command in its root.
+**Online installer** — Follow [Start here on Windows](docs/start-here.md) to install or update with the current digest. A Git checkout can run AutoWeb directly from its repository root. Keep Git operations separate from the installed copy. See [Distribution](docs/distribution.md) for note structure and local rollback.
 
 Use `doctor chrome` for Google Chrome. Doctor opens a temporary headless profile and checks a fresh tab. Run `python -m autoweb doctor edge --visible` to test a visible window for three seconds. The optional Windows accessibility probe runs only when explicitly requested with `--accessibility` and uses native Windows UI Automation through Python. A managed browser may allow the DevTools UI while blocking programmatic control. If blocked, stop and check with your administrator.
 
