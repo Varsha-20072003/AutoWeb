@@ -12,6 +12,7 @@ import stat
 import time
 import uuid
 
+from . import inputs
 from .capacity import available, capacity, resources
 from .model import RISK, VERSION, encode, fingerprint, home, require, validate
 
@@ -41,8 +42,13 @@ def digest(path, destination=None):
     return h.hexdigest()
 
 
-def grant(job, sha):
-    return fingerprint([VERSION, job, sha, sys.executable, sys.version])
+def grant(job, sha, manifest=None):
+    return fingerprint([VERSION, job, sha, sys.executable, sys.version, manifest or {}])
+
+
+def auxiliary(db, rid):
+    row = db.execute("SELECT manifest FROM secondary WHERE run=?",(rid,)).fetchone()
+    return json.loads(row[0]) if row else {}
 
 
 def monthly_slot(trigger, now, offset=0):
@@ -129,6 +135,7 @@ class Store:
             CREATE INDEX IF NOT EXISTS run_finish ON runs(status,finished);
             CREATE INDEX IF NOT EXISTS recent_runs ON runs(created DESC);
             CREATE TABLE IF NOT EXISTS grants(approval TEXT PRIMARY KEY, job TEXT);
+            CREATE TABLE IF NOT EXISTS secondary(run TEXT PRIMARY KEY, manifest TEXT);
             CREATE TABLE IF NOT EXISTS artifacts(run TEXT PRIMARY KEY, sha TEXT);
             CREATE TABLE IF NOT EXISTS totals(run TEXT PRIMARY KEY, counts TEXT);
             CREATE TABLE IF NOT EXISTS timeline(
@@ -216,9 +223,9 @@ class Store:
         with self.db() as db:
             row = db.execute("SELECT * FROM runs WHERE id=?", (ident,)).fetchone()
             require(row, "Unknown run.")
-            return dict(row)
+            return dict(row,inputs=auxiliary(db,ident))
 
-    def queue(self, ident, source=None, event=None, *, expected=None, now=None, expected_sha=None, prechecked=None):
+    def queue(self, ident, source=None, event=None, *, expected=None, now=None, expected_sha=None, prechecked=None, expected_inputs=None):
         job = self.job(ident)
         if expected:
             require(job == expected, "Job changed during scheduling.")
@@ -239,7 +246,7 @@ class Store:
             require(source and Path(source).suffix.lower() == ".py", "Python requires a .py source.")
         if "sql" in ops:
             require(source and Path(source).suffix.lower() == ".sql", "SQL Lab requires a .sql source.")
-        if not source and ops & {"stream", "copy", "archive"}:
+        if not source and ops & {"stream", "match", "copy", "archive"}:
             raise ValueError("The prerequisite produced no available input file.")
         if source and ops & {"python", "sql"}:
             require(regular(source).stat().st_size <= 512 * 1024, "Choose a script under 512 KiB for review.")
@@ -252,7 +259,9 @@ class Store:
         if source and job["trigger"]["kind"] == "watch" and event is None:
             event = "inbox/" + sha
         require(expected_sha is None or sha == expected_sha, "The registered input changed. Review it locally.")
-        token = grant(job, sha)
+        manifest = inputs.snapshot(job)
+        require(expected_inputs is None or manifest==expected_inputs,"Secondary inputs changed. Submit a fresh run.")
+        token = grant(job,sha,manifest)
         rid = uuid.uuid4().hex
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -266,15 +275,19 @@ class Store:
             db.execute("""INSERT OR IGNORE INTO runs
                 (id,job,spec,event,status,priority,created,source,sha,approval) VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (rid,ident,encode(job),event,status,job.get("priority",5),now,str(source or ""),sha,token))
-            return rid if db.execute("SELECT changes()").fetchone()[0] else None
+            if db.execute("SELECT changes()").fetchone()[0]:
+                if manifest:
+                    db.execute("INSERT INTO secondary VALUES(?,?)",(rid,encode(manifest)))
+                return rid
 
     def review(self, ident, decision, token):
         row = self.get(ident)
         require(row["approval"] == token, "Review the current definition first.")
         if decision in ("once","always"):
             require(row["status"] == "review", "This run is no longer awaiting approval.")
-            require(grant(json.loads(row["spec"]), row["sha"]) == token,
+            require(grant(json.loads(row["spec"]), row["sha"],row["inputs"]) == token,
                     "The runtime changed. Refresh the review before approving.")
+            require(inputs.snapshot(json.loads(row["spec"]))==row["inputs"],"Secondary inputs changed. Queue a new run.")
             require(not row["source"] or digest(row["source"]) == row["sha"], "Input changed. Reject this run and queue again.")
         else:
             require(decision in ("cancel", "resolved"), "Unknown review decision.")
@@ -401,7 +414,7 @@ class Store:
                 "Start a fresh Copilot request after checking the outcome.")
         job = json.loads(row["spec"])
         require(not row["source"] or digest(row["source"])==row["sha"], "File changed. Submit a fresh run.")
-        return self.queue(row["job"],row["source"] or None,"retry/"+ident,expected=job,expected_sha=row["sha"])
+        return self.queue(row["job"],row["source"] or None,"retry/"+ident,expected=job,expected_sha=row["sha"],expected_inputs=row["inputs"])
 
     def prune(self, days, now=None):
         """Remove only terminal run history and staging copies. Keep outputs and duplicate markers."""
@@ -415,6 +428,7 @@ class Store:
                 path = self.root/"Processing"/row["id"]
                 if path.is_dir() and not path.is_symlink():
                     shutil.rmtree(path)
+                db.execute("DELETE FROM secondary WHERE run=?",(row["id"],))
                 db.execute("DELETE FROM artifacts WHERE run=?",(row["id"],))
                 db.execute("DELETE FROM totals WHERE run=?",(row["id"],))
                 db.execute("DELETE FROM timeline WHERE run=?",(row["id"],))
@@ -445,8 +459,9 @@ class Store:
                     continue
                 if not interactive and any(s["op"] in RISK | {"monitor"} for s in job["steps"]):
                     continue
-                if grant(job,row["sha"]) != row["approval"]:
-                    db.execute("UPDATE runs SET status='review',approval=? WHERE id=?", (grant(job,row["sha"]),row["id"]))
+                token = grant(job,row["sha"],auxiliary(db,row["id"]))
+                if token != row["approval"]:
+                    db.execute("UPDATE runs SET status='review',approval=? WHERE id=?", (token,row["id"]))
                     continue
                 db.execute("UPDATE runs SET status='running',started=? WHERE id=?", (now,row["id"]))
                 return row["id"]
@@ -463,7 +478,12 @@ class Store:
                           WHERE event LIKE 'copilot/%' AND status IN ('queued','review')""", (time.time(),))
             for row in db.execute("SELECT id,spec,sha,approval FROM runs WHERE status IN ('queued','review')"):
                 spec = json.loads(row["spec"])
-                token = grant(spec,row["sha"])
+                manifest = auxiliary(db,row["id"])
+                if not manifest and any(s["op"] in inputs.TABLES | {"combine"} for s in spec["steps"]):
+                    db.execute("""UPDATE runs SET status='cancelled',finished=?,message='Queue again to verify secondary inputs.'
+                                  WHERE id=?""",(time.time(),row["id"]))
+                    continue
+                token = grant(spec,row["sha"],manifest)
                 if token != row["approval"]:
                     status = "review" if any(s["op"] in RISK for s in spec["steps"]) else "queued"
                     db.execute("UPDATE runs SET status=?,approval=? WHERE id=?", (status,token,row["id"]))

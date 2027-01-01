@@ -371,7 +371,7 @@ export async function runPage(page,job,ask,say=console.error,checkpoint) {
     if (job.parallel) {
       const width=job.parallel;
       requireThat(Number.isInteger(width) && width>=2 && width<=6 && job.each && !job.noExport &&
-        job.steps?.every(s=>s.kind==='select'),reasons.site);
+        job.steps?.every(s=>s.kind==='select' || (s.kind==='create' && !s.group && typeof checkpoint==='function')),reasons.site);
       const batches=[];
       for (const step of job.steps) {
         const last=batches.at(-1);
@@ -404,12 +404,13 @@ export async function runPage(page,job,ask,say=console.error,checkpoint) {
           for (const [lane,step] of batch.entries()) {
             await activate(lane);
             await action('results');
-            await waitFor(()=>action('append',{sql:step.sql,limit,exporting:true}),6000,reasons.editor);
+            await waitFor(()=>action('append',{sql:step.sql,limit,exporting:step.kind==='select'}),6000,reasons.editor);
             await action('park');
             edited.add(lane);
             await setLimit();
             await action('select');
             await waitFor(()=>action('ready'),6000,reasons.selection);
+            if (step.kind==='create') await checkpoint(step.number,'pending');
             attempted=true;
             requireThat(await action('run',job.context),reasons.selection);
             deadlines.push(Date.now()+timeout);
@@ -420,9 +421,14 @@ export async function runPage(page,job,ask,say=console.error,checkpoint) {
           for (const [lane,step] of batch.entries()) {
             await activate(lane);
             const file=await waitFor(()=>action('result'),Math.max(1,deadlines[lane]-Date.now()),reasons.stale);
-            requireThat(file?.url && !exports.has(file.url),reasons.stale);
-            exports.add(file.url);
-            await page.download(page.locator(file.selector),'stage-'+step.number+'.csv',{timeout,expectedUrl:file.url});
+            if (step.kind==='create') {
+              requireThat(file===true,reasons.stale);
+              await checkpoint(step.number,'done');
+            } else {
+              requireThat(file?.url && !exports.has(file.url),reasons.stale);
+              exports.add(file.url);
+              await page.download(page.locator(file.selector),'stage-'+step.number+'.csv',{timeout,expectedUrl:file.url});
+            }
             await restoreLimit();
             await action('restore');
             await action('park');

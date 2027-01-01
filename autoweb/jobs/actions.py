@@ -12,6 +12,7 @@ import time
 
 from ..common import iter_data, read_data, write_data, write_rows, write_workbook
 from ..sync_api import Browser
+from . import inputs, large
 from .model import DATA, RISK, filename, fingerprint, integer, require, validate, web_url
 from .store import Store, digest, grant, regular
 
@@ -183,7 +184,7 @@ def browser_action(s,folder,rows,output,expected_hash=None):
 
 
 def prepare_sql(s,source,store,day):
-    from tools.sql_script import parse_script
+    from tools.sql_script import parse_script, schedule, verified_width
     require(source.stat().st_size <= 512*1024,"SQL file too large.")
     text = source.read_text(encoding="utf-8-sig")
     for tag, days in (("{{today}}",0),("{{yesterday}}",1)):
@@ -200,8 +201,11 @@ def prepare_sql(s,source,store,day):
     # A stable path preserves the existing SQL journal across queue retries.
     lock_key = [url,browser,context,steps]
     if s.get("parallel",1)>1:
-        require(all(step["kind"]=="select" for step in steps), "Parallel files must contain only SELECTs.")
-        lock_key.append(text)
+        if schedule(text,steps,s["parallel"],s.get("each",False)):
+            verified_width(url,browser,s["parallel"])
+        # A change in comments, parallel width or flags must never bypass CREATE receipts.
+        if all(step["kind"]=="select" for step in steps):
+            lock_key.append(text)
     path = store.root / "Jobs" / (fingerprint(lock_key) + ".sql")
     if not path.exists():
         with path.open("x",encoding="utf-8",newline="") as stream:
@@ -226,7 +230,7 @@ def sql_step(s,prepared,folder):
 def execute(store, ident):
     run = store.get(ident)
     job = validate(json.loads(run["spec"]))
-    require(run["status"]=="running" and grant(job,run["sha"])==run["approval"], "Run is not authorized.")
+    require(run["status"]=="running" and grant(job,run["sha"],run["inputs"])==run["approval"], "Run is not authorized.")
     folder = store.root/"Output"/(datetime.now().strftime("%Y%m%d-%H%M%S-")+ident)
     folder.mkdir(mode=0o700)
     source = output = None
@@ -236,6 +240,7 @@ def execute(store, ident):
         source = work / ("input"+Path(run["source"]).suffix.lower())
         with source.open("xb") as stream:
             require(digest(run["source"],stream)==run["sha"],"Input changed after it was queued. Submit it again.")
+    staged = inputs.stage(job,run["inputs"],store.root/"Processing"/ident)
     rows = []
     # Once an external action has started, later local errors must not offer
     # an unguarded replay of an already executed script or submitted form.
@@ -251,6 +256,8 @@ def execute(store, ident):
                 skip -= 1
                 continue
             op = s["op"]
+            if op in inputs.TABLES:
+                s = dict(s,file=str(staged[number][0]))
             with store.db() as db:
                 db.execute("INSERT INTO timeline VALUES(?,?,?,?,NULL)",(ident,number,op,time.time()))
                 db.execute("UPDATE runs SET step=?,message=? WHERE id=?", (number,op,ident))
@@ -259,26 +266,16 @@ def execute(store, ident):
             elif op=="guard":
                 if len(rows)<s["minimum"]:
                     skip = s["skip"]
-            elif op=="stream":
+            elif op in ("stream","match"):
                 output = folder/filename(s["name"])
                 require(not output.exists(),"Choose a distinct output name.")
-                required = s.get("required",[])
-                if isinstance(required,str):
-                    required = [c.strip() for c in required.split(",") if c.strip()]
-                if output.suffix.lower()==".xlsx":
-                    from ..tools.sheets import stream_workbook
-                    stream_workbook(output, iter_data(source))
-                else:
-                    write_rows(output,iter_data(source),required=required,key=s.get("key"),
-                               expected_rows=s.get("expected"),safe_csv=True)
+                counts = large.process(source,s,output)
+                with store.db() as db:
+                    db.execute("INSERT OR REPLACE INTO totals VALUES(?,?)",(ident,json.dumps(counts)))
             elif op=="read":
                 rows = table(output or source,s.get("sheet"))
             elif op=="combine":
-                files = sorted(f for f in Path(s["folder"]).glob(s["pattern"])
-                               if f.is_file() and not f.name.startswith((".", "~"))
-                               and f.suffix.lower() in DATA)
-                require(files, "No files matched.")
-                rows = combine(files)
+                rows = combine(staged[number])
             elif op=="export":
                 output = folder/filename(s["name"])
                 require(not output.exists(),"Choose a distinct output name.")

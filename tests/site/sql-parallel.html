@@ -57,6 +57,7 @@ function add(){
   };
   run.onclick=()=>{
     const id=selection.split(' ').at(-1);
+    const create=selection.startsWith('CREATE TABLE');
     job.starts.push(id);
     job.peak=Math.max(job.peak,++job.active);
     run.textContent='Stop';
@@ -67,6 +68,11 @@ function add(){
       job.active--;
       run.textContent='Run selection';
       limit.textContent='LIMIT:10';
+      if(create){
+        tab.insertAdjacentHTML('beforeend','<i class="anticon-check-circle"></i>');
+        area.innerHTML='<p class="ant-alert-info">The query returned no data</p>';
+        return;
+      }
       area.innerHTML='<code></code><a href="/api/v1/sqllab/export/lane'+id+'/">Download to CSV</a>';
       area.firstChild.textContent=mode==='wrong'?'SELECT unexpected':selection;
     }

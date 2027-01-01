@@ -16,8 +16,10 @@ A browser controls its own named profile. Finish approved sign-in yourself. The 
 
 Older queued jobs earn a priority point every ten minutes. **History → Details → Stop this run** interrupts only that worker. Check for side effects before repeating work. **Monthly** allows a day number, the final day, first weekday or last weekday. Short months use their final day when necessary. Weekdays exclude weekends. Local holidays are not inferred.
 
-Use **Stream and validate a large table** with a CSV, TSV or JSONL source and an XLSX output to write literal cells without buffering the workbook. Data sheets split after 1,048,575 records. Use CSV or JSONL output for additional stream validation fields. The small workbook reader has its own size limits.
+Use **Stream and validate a large table** with a CSV, TSV or JSONL source and an XLSX output to write literal cells without buffering the workbook. Data sheets split after 1,048,575 records. All four output types support required columns, exact row count and a unique ID check. The ID index uses scratch SQLite to keep memory bounded. The small workbook reader has its own size limits.
 
+
+**Match large tables on disk** accepts two CSV, TSV or JSONL tables. Set the primary file on the job and the reference file on the step. Use a shared text or integer key. A text ID such as 001 stays distinct from 1. The reference key must be unique. Left preserves input order and duplicates and adds match-prefixed columns. Inner keeps matches only. Missing lists unmatched input rows. Changes requires unique keys on both sides and reports added, removed or changed IDs. For zero matches an Excel report contains just a Summary sheet. History shows input, output and match counts. Jobs with multiple external tables now bind approval to their contents and snapshot them before any step runs. Queue again after changing a file or adding a file to a combined folder.
 
 **Schedule** shows the next calendar slot in local time. The actual start can move later if the queue is paused or busy, a recorder is open, the desktop is locked, or the task has a run window or needs approval. Event triggers such as file changes have no predicted time. For jobs that follow a successful task, open **Prerequisite** and run that task first.
 

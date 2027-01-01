@@ -211,3 +211,17 @@ test('parallel SELECT groups verify editor, SQL echo, unique CSV, order and rest
   await assert.rejects(run('wrong',{steps,parallel:3,each:true}),/differs/);
   assert.equal(requests.length,4);
 });
+
+test('mixed SELECT groups wait for a durable serialized CREATE before the next batch',async t=>{
+  const {run,page,requests}=await fixture(t,'sql-parallel.html');
+  const steps=[1,2,3,4,5].map(number=>({number,sql:'SELECT '+number,kind:'select',group:number<4?1:null}));
+  steps[3]={number:4,sql:'CREATE TABLE example.demo.tmp AS SELECT 4',kind:'create'};
+  const journal=[];
+  await run('ok',{steps,parallel:3,each:true},assert.fail,async(n,state)=>{
+    const {result}=await page.send('Runtime.evaluate',{returnByValue:true,expression:'[job.active,job.starts.length]'});
+    assert.deepEqual(result.value,[0,state==='pending'?3:4]);
+    journal.push([n,state]);
+  });
+  assert.deepEqual(journal,[[4,'pending'],[4,'done']]);
+  assert.equal(requests.length,4);
+});

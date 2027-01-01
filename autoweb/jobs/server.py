@@ -95,6 +95,8 @@ class Studio:
                 require(hashlib.sha256(content).hexdigest()==run["sha"], "File changed. Cancel and queue it again.")
                 review = content.decode("utf-8-sig")
             with store.db() as db:
+                totals = db.execute("SELECT counts FROM totals WHERE run=?",(ident,)).fetchone()
+                run["counts"] = json.loads(totals[0]) if totals else {}
                 timeline = [dict(r) for r in db.execute("SELECT * FROM timeline WHERE run=? ORDER BY step",(ident,))]
             return dict(run=run,job=job,review=review,timeline=timeline)
         if action=="cancel":

@@ -15,6 +15,7 @@ DESKTOP = ("launch", "focus", "wait", "move", "minimize", "maximize", "restore",
            "invoke", "fill", "click", "double", "drag", "scroll", "shortcut", "copy", "paste")
 # Field names drive both the visual editor and the machine-readable action guide.
 ACTIONS = {
+    "match": ("Match large tables on disk", "file key mode name required expected"),
     "stream": ("Stream and validate a large table", "name required key expected"),
     "sample": ("Load three sample rows", ""),
     "read": ("Read the input table", "sheet"),
@@ -168,9 +169,9 @@ def _validate(job):
                     "Use jobs or a dedicated jobs- profile name.")
         if op=="read":
             require(readable, "Choose an input file or a preceding table download or export.")
-        if op in ("stream", "sql", "python", "copy", "archive"):
+        if op in ("stream", "match", "sql", "python", "copy", "archive"):
             require(source, "Choose a source file or an inbox.")
-        if op in ("copy","download","export","stream"):
+        if op in ("copy","download","export","stream","match"):
             name = filename(s.get("name")).casefold()
             require(name not in outputs,"Use distinct output names for every step.")
             outputs.add(name)
@@ -181,17 +182,19 @@ def _validate(job):
                 require(name.lower().endswith(DATA), "Choose CSV, TSV, XLSX, JSON, JSONL or SQLite.")
             else:
                 require(name.lower().endswith(DATA + (".pdf", ".txt")), "Choose an approved document type.")
-        if op == "stream":
+        if op in ("stream","match"):
             require(filename(s.get("name")).lower().endswith((".csv",".tsv",".jsonl",".xlsx")), "Stream to CSV, TSV, JSONL or XLSX.")
-            if s["name"].lower().endswith(".xlsx"):
-                require(not any(k in s for k in ("key","expected","required")), "Use CSV or JSONL for extra stream checks.")
+            if op=="match":
+                require(s.get("file") and isinstance(s.get("key"),str) and s["key"].strip()
+                        and s.get("mode","left") in ("left","inner","missing","changes"),
+                        "Choose a reference table, ID column and match mode.")
         if op == "guard":
             require(integer(s.get("minimum")) and integer(s.get("skip"),1,len(steps)-i-1),
                     "Set a minimum row count and select how many following steps to skip.")
         if "parallel" in s:
             require(integer(s["parallel"],1,6) and (op=="lookup" or s["parallel"]==1 or
-                    (s.get("each") and not s.get("create"))),
-                    "Use 1–6 editors. Select per-statement export and disable CREATE for parallel SQL.")
+                    s.get("each")),
+                    "Use 1–6 editors. Select per-statement export and keep CREATE outside parallel groups.")
         if op == "lookup":
             from .lookup import validate_lookup
             require(source and len(steps)==1, "Use a single lookup step with a CSV input.")
@@ -319,6 +322,9 @@ class Job:
 
     def export_excel(self, name):
         return self.step("export", name=str(name).removeprefix("Output/"))
+
+    def match(self, file, key, name, mode="left"):
+        return self.step("match",file=str(file),key=key,name=name,mode=mode)
 
     def archive_input(self):
         return self.step("archive")

@@ -128,3 +128,59 @@ class Release(unittest.TestCase):
         self.assertTrue(self.c.status()["fileTested"])
         self.c.dispatch(dict(op="disconnect",connector="web"))
         self.assertFalse(self.c.status()["fileTested"])
+
+    def test_disk_match_modes_and_input_sealing(self):
+        src, ref = self.root/"new.csv",self.root/"old.csv"
+        src.write_text("id,name\n001,Alpha\n002,Beta\n003,Gamma\n")
+        ref.write_text("id,name\n001,Alpha\n002,b\n005,Epsilon\n")
+        for mode,n in (("left",3),("inner",2),("missing",1),("changes",3)):
+            job = Job(mode,source=src).match(ref,"id","out.csv",mode)
+            run = self.run_job(job)
+            self.assertEqual(run["status"],"done",run["message"])
+            rows = list(iter_data(run["output"]))
+            self.assertEqual(len(rows),n)
+            if mode=="changes":
+                self.assertEqual([x["change"] for x in rows],["changed","added","removed"])
+            if mode=="left":
+                self.assertEqual(rows[-1]["match.name"],"")
+                self.assertEqual(rows[0]["id"],"001")
+        rid = self.store.queue("left")
+        ref.write_text("id,name\n001,Beta\n")
+        self.assertEqual(self.store.claim(),rid)
+        with self.assertRaisesRegex(ValueError,"secondary input changed"):
+            execute(self.store,rid)
+        self.store.finish(rid,"failed")
+        with self.assertRaisesRegex(ValueError,"Secondary inputs changed"):
+            self.store.retry(rid)
+
+    def test_combined_folder_snapshot(self):
+        folder = self.root/"group"
+        folder.mkdir()
+        (folder/"one.csv").write_text("id\n1\n")
+        job = Job("Combine").step("combine",folder=str(folder),pattern="*.csv").step("export",name="out.csv")
+        self.store.save(job.spec)
+        rid = self.store.queue("combine")
+        (folder/"two.csv").write_text("id\n2\n")
+        self.store.claim()
+        with self.assertRaisesRegex(ValueError,"input list changed"):
+            execute(self.store,rid)
+
+    def test_match_policy_rejects_duplicates_and_xlsx_mismatch(self):
+        path = self.root/"input.csv"
+        path.write_text("id\n001\n001\n")
+        for job in (Job("One",source=path).match(path,"id","out.csv"),
+                    Job("Two",source=path).step("stream",key="id",name="out.xlsx"),
+                    Job("Three",source=path).step("stream",expected=1,name="out.xlsx")):
+            run = self.run_job(job)
+            self.assertEqual(run["status"],"failed")
+            self.assertFalse(list(Path(run["output"]).glob("out.*")))
+
+    def test_create_barriers_are_distinct(self):
+        from tools.sql_script import parse_script,schedule
+        group = "-- autoweb:parallel start\nSELECT 1;\nSELECT 2;\n-- autoweb:parallel end\n"
+        create = "CREATE TABLE demo.temp.one AS SELECT 3;\n"
+        text = create+group+create
+        with self.assertRaisesRegex(ValueError,"distinct"):
+            schedule(text,parse_script(text),2,True)
+        text = create+group+create.replace("one","two")
+        self.assertEqual(schedule(text,parse_script(text),2,True),{2:2,3:2})

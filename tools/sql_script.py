@@ -226,6 +226,33 @@ def parallel_groups(text):
     return groups
 
 
+def schedule(text, steps, parallel, each):
+    """Never overlap CREATE. Reject repeated destinations in a mixed parallel run."""
+    if type(parallel) is not int or not 1<=parallel<=6:
+        raise ValueError("Choose 1 to 6 SQL editors.")
+    groups = parallel_groups(text) if parallel>1 else {}
+    if not groups:
+        return {}
+    if not each or any(st["kind"]!="select" and st["number"] in groups for st in steps):
+        raise ValueError("Parallel groups require --each and SELECT-only groups. Put CREATE between groups.")
+    targets = set()
+    for step in steps:
+        if step["kind"]!="create":
+            continue
+        tokens = [m.group() for m in TOKEN.finditer(step["sql"])
+                  if not m.group().isspace() and not m.group().startswith(("--","/*"))]
+        index = 5 if tokens[2].lower()=="if" else 2
+        parts = []
+        while tokens[index].lower()!="as":
+            if tokens[index]!=".":
+                parts.append(tokens[index].strip('"').lower())
+            index += 1
+        if len(parts)!=3 or tuple(parts) in targets:
+            raise ValueError("Choose distinct fully qualified CREATE targets for mixed parallel scripts.")
+        targets.add(tuple(parts))
+    return groups
+
+
 def _pilot_path(url,browser):
     version = (Path(__file__).resolve().parents[1]/"VERSION").read_text().strip()
     key = hashlib.sha256(json.dumps([site(url),browser,version]).encode()).hexdigest()
@@ -271,16 +298,14 @@ def run_script(path, limit=10, output=None, *, url=None, browser="edge", allow_c
                timeout=900, plan=False, completed=(), retry=None, each=False, context=None, expected_steps=None, parallel=1, expected_hash=None):
     """Run ordered stages in the dedicated browser profile. Export the final SELECT or all SELECTs with each=True."""
     path = Path(path).resolve()
+    if path.stat().st_size>512*1024+3:
+        raise ValueError("Choose a SQL script up to 512 KiB.")
     raw = path.read_bytes()
     if expected_hash and hashlib.sha256(raw).hexdigest()!=expected_hash:
         raise ValueError("Parallel SQL snapshot changed.")
     text = raw.decode("utf-8-sig")
     steps = parse_script(text)
-    if type(parallel) is not int or not 1<=parallel<=6:
-        raise ValueError("Choose 1 to 6 SQL editors.")
-    groups = parallel_groups(text) if parallel>1 else {}
-    if groups and (not each or any(st["kind"]!="select" for st in steps)):
-        raise ValueError("Parallel groups require --each and a SELECT-only file.")
+    groups = schedule(text,steps,parallel,each)
     if expected_steps is not None and steps != expected_steps:
         raise ValueError("The reviewed SQL changed. No statements were submitted.")
     if type(each) is not bool:

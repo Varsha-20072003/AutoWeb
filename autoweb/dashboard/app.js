@@ -190,7 +190,7 @@ function field(path,k,v,choices){
   }
   if(k==='catchup'&&v==null)v=true;
   if(['catchup','descending','create','each'].includes(k))return `<label><input ${attr} type="checkbox" ${v?'checked':''}>${title}</label>`;
-  const opts=choices||({day:['first-weekday','last-weekday','last',...Array.from({length:31},(_,i)=>i+1)],browser:meta.capabilities.browsers.length?[...new Set([...meta.capabilities.browsers,'edge','chrome'])]:['edge','chrome'],kind:meta.triggers,action:meta.desktop,limit:meta.limits,operator:['+','-','*','/'],job:state.jobs.filter(j=>j.id!==draft?.id).map(j=>j.id)})[k];
+  const opts=choices||({mode:['left','inner','missing','changes'],day:['first-weekday','last-weekday','last',...Array.from({length:31},(_,i)=>i+1)],browser:meta.capabilities.browsers.length?[...new Set([...meta.capabilities.browsers,'edge','chrome'])]:['edge','chrome'],kind:meta.triggers,action:meta.desktop,limit:meta.limits,operator:['+','-','*','/'],job:state.jobs.filter(j=>j.id!==draft?.id).map(j=>j.id)})[k];
   let input;
   if(opts)input=`<select ${attr}>${v==null?'<option value="">Choose…</option>':''}${opts.map(o=>`<option value="${e(o)}" ${v===o?'selected':''}>${e(k==='kind'?triggerNames[o]:k==='job'?jobName(o):o)}</option>`).join('')}</select>`;
   else if(objects.includes(k)||k==='message'||k==='template')input=`<textarea ${attr} spellcheck="false">${e(val)}</textarea>`;
@@ -236,6 +236,7 @@ function build(){
     return `<details draggable="true" data-step="${i}" ${i===draft.steps.length-1?'open':''}><summary><span class="mark">${String(i+1).padStart(2,'0')}</span>${e(def.label)}</summary>
     ${def.review?'<p class="callout">Review required before the first live run.</p>':''}
     ${actionFields(s,i,def)}
+    ${s.op==='match'?'<p>Match a CSV, TSV or JSONL by ID. Left keeps all input rows, inner keeps matches, missing lists unmatched rows and changes compares unique keys. Export to CSV, TSV, JSONL or Excel.</p>':''}
     ${s.op==='lookup'?'<p>Use a CSV with text IDs containing only digits. Pin the database, catalog and schema. The SELECT must return the ID column once per match. Results go to a local workbook.</p>':''}
     ${s.op==='sql'?'<p>Leave URL empty to use your existing SQL Lab configuration. Optional database, catalog and schema checks require an exact match.</p>':''}
     ${s.op==='python'?'<p>Python runs with your account permissions. Only approve code you have reviewed.</p>':''}
@@ -360,6 +361,8 @@ async function inspect(id){
   popup(job.name,`<p>${date(run.created)} · ${e(run.status)} · Step ${run.step}</p><p>${e(run.message)}</p>${warning?`<div class="callout">${warning}</div>`:''}
     ${run.sqlDate?'<p>SQL date for {{today}} is '+e(run.sqlDate)+'. Retries keep this date.</p>':''}
     ${run.source?`<pre>${e(run.source)}\nSHA-256  ${e(run.sha)}</pre>`:''}${review?`<pre>${e(review)}</pre>`:''}
+    ${Object.keys(run.inputs||{}).length?`<details><summary>Verified secondary tables</summary><pre>${e(pretty(run.inputs))}</pre></details>`:''}
+    ${Object.keys(run.counts||{}).length?`<p>${Object.entries(run.counts).map(([k,v])=>e(k)+' '+e(v)).join(' · ')}</p>`:''}
     ${run.output?`<pre>${e(run.output)}</pre>`:''}<div id="timeline"></div><details ${approval?'open':''}><summary>Job definition</summary><pre>${e(pretty(job))}</pre></details>`,
     (approval?b('decide','Approve once','once','primary')+b('decide','Trust exact revision','always'):'')+
     (run.status==='running'?b('cancelRun','Stop this run',id,'danger'):'')+
