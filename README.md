@@ -6,7 +6,23 @@ Drive a locally installed Chrome or Edge browser from Python or JavaScript. One 
 
 ### Current three-note release
 
-See the [published Windows guide](https://github.com/Varsha-20072003/AutoWeb/blob/main/docs/start-here.md) for the verified checksum and installation commands.
+[AutoWeb 5.0.0-preview.2 · 147 files · release commit e550a8c](https://github.com/Varsha-20072003/AutoWeb/commit/e550a8c61d1acda7802b6f21081aadd3cfa8ab54)
+
+**Trusted release SHA-256**
+
+```text
+71ff0d65189cc6d4ca242db9dbd505d03b3156fb35b119ce897ff32e6b9cee19
+```
+
+For an existing installation, finish running tasks and exit the runner. Use CMD in the outer folder containing `setup.py`. Run one command at a time and launch Studio only after verification succeeds.
+
+```cmd
+python setup.py update --sha256 71ff0d65189cc6d4ca242db9dbd505d03b3156fb35b119ce897ff32e6b9cee19
+python setup.py verify --sha256 71ff0d65189cc6d4ca242db9dbd505d03b3156fb35b119ce897ff32e6b9cee19
+AutoWeb\tools\Start-AutoWeb.bat
+```
+
+Keep your outer installer if it is version 3.1 or newer. For an older installer, replace just the outer [setup.py](https://github.com/Varsha-20072003/AutoWeb/blob/e550a8c61d1acda7802b6f21081aadd3cfa8ab54/setup.py). For a first install, follow the [installation steps](docs/start-here.md#1-update-or-install). The digest above identifies the published package at its release commit. Later documentation edits on `main` do not change that package.
 
 ## What's new in the 5.0 preview
 
