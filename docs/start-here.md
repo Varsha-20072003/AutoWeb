@@ -1,4 +1,4 @@
-# AutoWeb 5.0.0-preview.1 | Start here
+# AutoWeb 5.0.0-preview.2 | Start here
 
 **Already installed?** Update once, verify, then launch Studio. For daily use, skip to [step 3](#3-launch-studio-any-day).
 
@@ -6,43 +6,7 @@
 
 **New to this preview?** Read [Everyday setup and recovery](everyday.md). Recheck the private connector and registered tasks after a version change. Use the Windows rehearsal before relying on scheduled reports.
 
-**Release SHA-256**
-
-```text
-2c926bbe732918c11af5366caf6e072f801d7a2083c17e7251a658da1815cbd5
-```
-
-Enter the shared notepad password only at the hidden password prompt. Compare the checksum above with the [release commit](https://github.com/Varsha-20072003/AutoWeb/commit/499b1886c5f5b026cbd65d4ee35de0b8935d5265).
-
-## 1. Update OR install
-
-Use Windows Command Prompt (CMD). Open the **outer folder** that contains your standalone `setup.py`. The inner `AutoWeb` folder holds the installed program. Keep your own scripts outside that inner folder.
-
-Use Python 3.10+, Node.js 22.4+ and an approved installed Edge or Chrome. No pip or npm packages are needed.
-
-If you have the outer installer from 3.1 or newer, keep it. Otherwise copy this entire file into the outer folder as [setup.py](https://github.com/Varsha-20072003/AutoWeb/blob/499b1886c5f5b026cbd65d4ee35de0b8935d5265/setup.py).
-
-Finish active tasks and choose **Settings → Exit runner** or exit from the tray. Closing a Studio tab leaves the runner active.
-
-If installed, run this command once.
-
-```cmd
-python setup.py update --sha256 2c926bbe732918c11af5366caf6e072f801d7a2083c17e7251a658da1815cbd5
-```
-
-**First install only** — If there is no installation yet, use this command instead of update.
-
-```cmd
-python setup.py install --sha256 2c926bbe732918c11af5366caf6e072f801d7a2083c17e7251a658da1815cbd5
-```
-
-## 2. Verify
-
-```cmd
-python setup.py verify --sha256 2c926bbe732918c11af5366caf6e072f801d7a2083c17e7251a658da1815cbd5
-```
-
-Expect **145 verified files for AutoWeb 5.0.0-preview.1**. Stop if verification fails. After an upgrade, check Approvals for jobs that need a fresh review.
+See the [published Windows guide](https://github.com/Varsha-20072003/AutoWeb/blob/main/docs/start-here.md) for the verified checksum and installation commands.
 
 ## 3. Launch Studio any day
 
@@ -55,6 +19,10 @@ You can also double-click `Start-AutoWeb.bat` in the installed tools folder. Cho
 Open **History → Details → Show folder**. In `report.xlsx` the Data sheet should show North 36 and South 12. This example uses sample rows and needs no website.
 
 For supervised practice, use **Home → Guided setup → First report**. Save for testing, choose Test in Automations, check Reports, then enable. Use **Schedule** for missed dates and **Activity** for offline or visible-start waits.
+
+### If you upgraded from preview 1
+
+In **Automations**, test each version 2 task with a permitted input, review **Reports** and **Approvals**, then enable it again. Verify your Teams destination again before linking feedback. A task that was running during an interruption needs manual reconciliation. For a missed date use **Schedule → Recover date**. For a replacement PC, point **Settings → Change preferences** to the parent of your existing AutoWeb Backups folder, then choose **Preview restore**. See the [QA record and Windows test checklist](qa-preview-2.md).
 
 ## Try Copilot
 

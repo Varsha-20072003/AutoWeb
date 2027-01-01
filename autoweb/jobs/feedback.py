@@ -14,11 +14,14 @@ CREATE TABLE IF NOT EXISTS feedback(run TEXT PRIMARY KEY,state TEXT,at REAL);
 """
 
 
-def destination(store):
+def destination(store,ident):
     from .copilot import verified
     config=store.setting("chat-teams")
     require(config and verified(store,config),"Verify your private Teams conversation first.")
-    return dict(account=config["account"],thread=config["thread"],pin=fingerprint(config))
+    job=store.job(ident)
+    require(job.get("policy",{}).get("sharing") in ("summary","offer"),
+            "Choose summary sharing on this task before linking it.")
+    return dict(name=job["name"],account=config["account"],thread=config["thread"],pin=fingerprint([config,trial_pin(job)]))
 
 
 def link(store,ident,enabled,pin):
@@ -29,10 +32,14 @@ def link(store,ident,enabled,pin):
         return True
     config=store.setting("chat-teams")
     job=store.job(ident)
-    require(config and pin==fingerprint(config) and verified(store,config) and job["version"]==2 and
+    require(config and pin==fingerprint([config,trial_pin(job)]) and verified(store,config) and job["version"]==2 and
             job.get("policy",{}).get("sharing") in ("summary","offer"),
             "Choose summary sharing on the task, then verify the private Teams destination.")
     with store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        require(db.execute("SELECT 1 FROM jobs WHERE id=? AND spec=? AND enabled=1",(ident,encode(job))).fetchone()
+                and store.setting("chat-teams")==config and verified(store,config),
+                "Activate the tested task and recheck the verified destination before linking.")
         db.execute("INSERT OR REPLACE INTO routes VALUES(?,?,?,?)",
                    (ident,trial_pin(job),fingerprint(config),time.time()))
     return True
@@ -59,7 +66,7 @@ def payload(store,row):
 def poll(assistant):
     from .copilot import verified
     r,store=assistant.r,assistant.store
-    if os.name!="nt" or not r.interactive or assistant.live:
+    if os.name!="nt" or not r.interactive or assistant.live or not desktop.unlocked():
         return
     config=store.setting("chat-teams")
     if not config or not verified(store,config):
@@ -87,10 +94,12 @@ def poll(assistant):
         assistant.relay=True
     def current():
         with store.db() as db:
+            if quiet(db,time.time()):
+                return False
             active=db.execute("""SELECT 1 FROM routes q JOIN jobs j ON q.job=j.id
               WHERE j.id=? AND j.enabled AND j.spec=? AND q.pin=? AND q.destination=? AND q.after<=?""",
               (row["job"],row["spec"],row["pin"],fingerprint(config),row["created"])).fetchone()
-        return bool(active and not r.closing.is_set() and not store.setting("paused") and
+        return bool(active and not r.recording and not r.browser_recording and not r.closing.is_set() and not store.setting("paused") and
                     (not failure or preferences(store)["errors"]) and desktop.unlocked() and
                     store.setting("chat-teams")==config and verified(store,config))
     channel=None
@@ -116,6 +125,9 @@ def poll(assistant):
     except Exception:
         r.alert="Check the verified Teams conversation. No unconfirmed message will be repeated."
     finally:
-        assistant.relay=False
-        if channel:
-            channel.close()
+        try:
+            if channel:
+                channel.close()
+        finally:
+            with r.lock:
+                assistant.relay=False

@@ -32,6 +32,10 @@ One process owns the queue. A worker must wait for its GO line while the parent 
 
 ## Preview maintenance notes
 
+- [Preview 2 QA record](qa-preview-2.md) covers the supported evidence and native pilot. Keep tests/test_postrelease.py in the validation matrix. Test rollback and reactivation on separate disposable workspaces.
+- Store.recover retires unstarted v2 work under an obsolete runtime. Preserve uncertain holds, previously activated calendar anchors and feedback revocation. Never requeue an isolated report or a replaced occurrence through History.
+- The site and feedback worker runs separately from the local scheduler. Keep site checks fresh at dispatch. Backup discovery must never transfer pruning ownership to a second workspace.
+
 - Test the public and Studio paths together. The guided builder uses version 2 policies. Version 1 jobs keep existing activation behavior. Store.save disables changed version 2 jobs. Store.enable checks a local trial receipt before activation. Never import grants, quiet-hour overrides or chat permissions from a draft.
 - jobs/everyday.py owns the occurrence ledger, ordered CSV schema and step grants. The most recent schedule can replace unstarted automatic slots. A manual recovery and a previously submitted action must be preserved. Keep retries tied to the original day.
 - jobs/laptop.py gates connectivity, lock state, interactive start and resource pressure. Never fall back to a visible browser for a silent run. Keep managed extensions, sign-in and desktop safeguards intact. Rehearse Edge on Windows and run tools/qualify.py for 24 hours before a stable tag.

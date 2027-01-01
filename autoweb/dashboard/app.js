@@ -85,7 +85,7 @@ function runSummary(r){
     if(state.waiting[r.id]?.reason)parts.push(state.waiting[r.id].reason);
     if(state.paused)parts.push('Queue paused');
     else if(state.recording||state.recorderBrowser)parts.push('Waiting for recording to finish');
-    else if(state.runs.some(other=>other.job===r.job&&other.status==='uncertain'))parts.push('Check earlier run in Approvals');
+    else if(state.runs.some(other=>other.job===r.job&&['uncertain','held'].includes(other.status)))parts.push('Check earlier run in Approvals');
     else if(job?.trigger.window)parts.push('Run window '+job.trigger.window);
   }
   return parts.join(' · ');
@@ -100,7 +100,7 @@ function scheduleText(j){
 function byNext(a,b){return (state.schedule[a.id]??Infinity)-(state.schedule[b.id]??Infinity)}
 function jobList(jobs) {
   return jobs.map(j=>{
-    const hold=state.runs.find(r=>r.job===j.id&&r.status==='uncertain');
+    const hold=state.runs.find(r=>r.job===j.id&&['uncertain','held'].includes(r.status));
     let action=b('queue','Run',j.id,'small','play');
     if(!j.enabled&&j.version===2&&!state.tested.includes(j.id))action=tool('test','Test',j.id,'primary small');
     else if(!j.enabled)action=b('enable','Enable',j.id,'small');
@@ -119,7 +119,7 @@ function filterHistory(){
   $('#runList').innerHTML=runs(list,search||statusFilter?'No matching runs. Change your filters.':'No runs here yet.');
 }
 function historyPanel(){
-  const statuses=['running','queued','review','uncertain','failed','done','cancelled','expired','resolved'];
+  const statuses=['running','queued','review','uncertain','held','failed','done','cancelled','expired','resolved'];
   return title('History','Active runs and the 300 most recent finished runs. Open Details for a receipt.')+
     `<section class="panel section"><div class="filters">
     <input type="search" id="historySearch" aria-label="Search runs" placeholder="Search tasks and messages" value="${e(search)}">
@@ -438,7 +438,7 @@ async function inspect(id){
     (run.status==='running'?b('cancelRun','Stop this run',id,'danger'):'')+
     (uncertain?b('decide','I verified the outcome','resolved'):'')+
     (['review','queued'].includes(run.status)?b('decide','Cancel run','cancel','danger'):'')+
-    (job.trigger.kind!=='after_all'&&!run.event?.startsWith('trial/')&&!run.event?.startsWith('copilot/')&&['resolved','failed','expired','cancelled'].includes(run.status)?b('retry','Queue a new attempt',id):'')+
+    (!run.retryBlocked&&job.trigger.kind!=='after_all'&&!run.event?.startsWith('trial/')&&!run.event?.startsWith('copilot/')&&['resolved','failed','expired','cancelled'].includes(run.status)?b('retry','Queue a new attempt',id):'')+
     (run.output&&meta.capabilities.windows?b('folder','Show folder',id):''));
   showTimeline(timeline);
 }

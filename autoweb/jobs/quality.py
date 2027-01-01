@@ -71,6 +71,8 @@ def resolve(store,rid,accept):
         db.execute("BEGIN IMMEDIATE")
         require(db.execute("UPDATE runs SET status=?,message=? WHERE id=? AND status='held'",
                            (status,message,rid)).rowcount,"Review is no longer current.")
+        if status=="done":
+            db.execute("UPDATE trials SET completed=? WHERE run=?",(time.time(),rid))
         db.execute("UPDATE volumes SET accepted=? WHERE run=?",(int(status=="done"),rid))
         db.execute("UPDATE metrics SET accepted=? WHERE run=?",(int(status=="done"),rid))
 

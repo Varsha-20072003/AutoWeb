@@ -27,7 +27,7 @@
 
 ### Recover a missed date
 
-The default for new schedules is **Latest only**. If the laptop was off Monday through Wednesday, on Wednesday after the due time only Wednesday is automatic. **Schedule → Scheduled dates → Recover date** requests Monday or Tuesday separately. The other choices are a bounded automatic backlog (10 by default), ask on return, or skip. A deadline can expire a late run. A manually recovered date retains its original local date for SQL placeholders and output folders. If you see **uncertain**, verify the original application's history before clearing the hold. Recovery never confirms an earlier submission for you.
+The default for new schedules is **Latest only**. A supervised retest of the same task keeps your existing calendar. If the laptop was off Monday through Wednesday, on Wednesday after the due time only Wednesday is automatic. **Schedule → Scheduled dates → Recover date** requests Monday or Tuesday separately. The other choices are a bounded automatic backlog (10 by default), ask on return, or skip. A deadline can expire a late run. A manually recovered date retains its original local date for SQL placeholders and output folders. If you see **uncertain**, verify the original application's history before clearing the hold. Recovery never confirms an earlier submission for you.
 
 ### Work with files, SQL and Windows
 
@@ -49,7 +49,7 @@ The default for new schedules is **Latest only**. If the laptop was off Monday t
 
 After five accepted production runs, a row-count change of at least 50% from the median of the last ten comparable reports triggers a hold by default. Adjust the threshold in Everyday settings. The check runs at supported output steps before subsequent delivery. Review the output and hash before accepting. If actions remain, acceptance retains the file locally and cancels the remainder. No automatic submission follows.
 
-In Settings, select a private local backup folder outside the runner workspace. AutoWeb takes a snapshot once per active day and retains up to 14 daily and eight weekly points. **Preview restore** compares task definitions. Restore one or all to Library as drafts, re-enter omitted fields, verify every setting and test again. The snapshots contain readable local metadata including task names and paths. Keep them private. Inputs, scripts, results, accounts, chat maps, approvals and runtime receipts need separate approved storage. Keep the backup folder and local workspace protected.
+In Settings, select a private local backup folder outside the runner workspace. AutoWeb takes a snapshot once per active day and retains up to 14 daily and eight weekly points. **Preview restore** compares task definitions. Restore one or all to Library as drafts, re-enter omitted fields, verify every setting and test again. On a fresh workspace choose the folder containing the AutoWeb Backups directory and save preferences to rediscover up to 24 recent snapshots. Review the proposed differences before restoring. The snapshots contain readable local metadata including task names and paths. Keep them private. Inputs, scripts, results, accounts, chat maps, approvals and runtime receipts need separate approved storage. Keep the backup folder and local workspace protected.
 
 ## Use code alongside Studio
 
@@ -80,4 +80,4 @@ Python also offers `task.activate()`, `task.run()` and `CopilotSession(connector
 
 Older tasks, templates and the blank builder retain version 1 behavior. Choose **Add background and recovery settings** in the editor for the version 2 test gate and new options. Review old enabled tasks before leaving the laptop unattended. Re-register Copilot tasks after upgrading. Do not use an older coordinator with a workspace containing new task types.
 
-This is a preview. Rehearse the [Windows checks and 24-hour soak](release-candidate.md) on an authorized test PC. Include offline, lock, sleep, focus change, foreground Excel, quiet hours, Edge and Chrome headless operation, private Teams receipts and a restored draft. Use synthetic data. Keep unsupported integrations off if policy blocks them.
+Review the [preview 2 QA record](qa-preview-2.md). Rehearse the [Windows checks and 24-hour soak](release-candidate.md) on an authorized test PC. Include offline, lock, sleep, focus change, foreground Excel, quiet hours, Edge and Chrome headless operation, private Teams receipts and a restored draft. Use synthetic data. Keep unsupported integrations off if policy blocks them.

@@ -8,11 +8,12 @@ from .model import require, ROOT
 
 def status(runner):
     store=runner.store
+    prefs=laptop.preferences(store)
+    snapshots=vault.catalogue(store,prefs["backup"])
     with store.db() as db:
-        snapshots=[dict(r) for r in db.execute("SELECT sha,at FROM backups ORDER BY at DESC LIMIT 24")]
         linked=[r[0] for r in db.execute("SELECT job FROM routes")]
         replies={r["run"]:r["state"] for r in db.execute("SELECT * FROM feedback ORDER BY at DESC LIMIT 100")}
-    return dict(preferences=laptop.preferences(store),backups=snapshots,linked=linked,feedback=replies,
+    return dict(preferences=prefs,backups=snapshots,linked=linked,feedback=replies,
         budget=dict(workers=runner.budget.cap or runner.limits["workers"],reason=runner.budget.reason),
         lessons=store.setting("lessons") or [])
 
@@ -37,7 +38,7 @@ def dispatch(app,data):
     elif op=="restore":
         return vault.restore(store,app.library,ident,data["selection"])
     elif op=="destination":
-        return feedback.destination(store)
+        return feedback.destination(store,ident)
     elif op=="link":
         return feedback.link(store,ident,data.get("enable") is True,data.get("pin"))
     elif op=="report":

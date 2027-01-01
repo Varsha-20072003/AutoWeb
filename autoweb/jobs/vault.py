@@ -4,6 +4,9 @@ import json
 from pathlib import Path
 import re
 import time
+import threading
+
+_lock=threading.RLock()
 
 from .model import require, encode, fingerprint, VERSION
 from .store import regular
@@ -31,7 +34,7 @@ def portable(job):
     missing=[]
     def scrub(step,keys,prefix):
         for k in keys:
-            if step.get(k):
+            if k in step:
                 del step[k]
                 missing.append(prefix+k)
     for n,s in enumerate(job["steps"],1):
@@ -58,7 +61,48 @@ def read(root,name):
     return data
 
 
+def discover(store,folder):
+    """Find independently verifiable snapshots without depending on runner.sqlite."""
+    with _lock:
+        root=directory(store,folder)/"AutoWeb Backups"
+        if not root.exists():
+            return []
+        directory(store,root)
+        found=[]
+        for file in root.glob("*.snapshot"):
+            if not re.fullmatch(r"[0-9a-f]{64}\.snapshot",file.name):
+                continue
+            try:
+                doc=read(root,file.name)
+                if (isinstance(doc,dict) and doc.get("format")==1 and isinstance(doc.get("jobs"),dict)
+                    and type(doc.get("at")) in (int,float) and 0<doc["at"]<253402300800
+                    and all(isinstance(k,str) and re.fullmatch("[0-9a-f]{64}",k) for k in doc["jobs"].values())):
+                    found.append(dict(sha=file.stem,at=doc["at"]))
+            except (ValueError,OSError,RecursionError):
+                # A damaged snapshot must not hide the remaining restore points.
+                continue
+        return sorted(found,key=lambda item:item["at"],reverse=True)
+
+
+def catalogue(store,folder):
+    if not folder:
+        return []
+    root=Path(folder)/"AutoWeb Backups"
+    imported=store.setting("backupIndex") or {}
+    items={it["sha"]:it for it in imported.get("items",[]) if imported.get("folder")==folder}
+    with store.db() as db:
+        for row in db.execute("SELECT * FROM backups ORDER BY at DESC"):
+            if Path(row["path"]).parent==root:
+                items[row["sha"]]=dict(sha=row["sha"],at=row["at"])
+    return sorted(items.values(),key=lambda item:item["at"],reverse=True)[:24]
+
+
 def save(store,automatic=False,now=None):
+    with _lock:
+        return _save(store,automatic,now)
+
+
+def _save(store,automatic,now):
     now=now or time.time()
     root=base(store)
     today=datetime.fromtimestamp(now).date()
@@ -89,9 +133,19 @@ def save(store,automatic=False,now=None):
 def prune(store,root):
     days,weeks,keep,remove=set(),set(),set(),[]
     with store.db() as db:
+        owned={Path(r[0]) for r in db.execute("SELECT path FROM backups")}
+        # Another workspace can reference the same immutable task files.
+        for file in root.glob("*.snapshot"):
+            if file not in owned and re.fullmatch(r"[0-9a-f]{64}\.snapshot",file.name):
+                try:
+                    keep.update(read(root,file.name)["jobs"].values())
+                except (ValueError,KeyError,AttributeError,TypeError,OSError,RecursionError):
+                    return  # Never guess which files are disposable.
         for r in db.execute("SELECT * FROM backups ORDER BY at DESC"):
             path=Path(r["path"])
             if path.parent!=root or not path.exists():
+                continue
+            if path.name!=r["sha"]+".snapshot":
                 continue
             data=read(root,path.name)
             day=datetime.fromtimestamp(r["at"]).date()
@@ -105,6 +159,7 @@ def prune(store,root):
                 remove.append((path,data))
         for path,data in remove:
             for key in set(data["jobs"].values())-keep:
+                require(re.fullmatch("[0-9a-f]{64}",key),"Invalid backup reference.")
                 item=root/(key+".task")
                 if item.exists():
                     read(root,item.name)

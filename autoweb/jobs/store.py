@@ -166,7 +166,7 @@ class Store:
             # Leave completed inbox hashes reserved across edits and cleanup.
             # Preserve request identity and retry ancestry even if a later edit restores this version.
             db.execute("""UPDATE runs SET status='cancelled',finished=?,
-                          event=CASE WHEN event LIKE 'copilot/%' OR event LIKE 'retry/%' THEN event END
+                          event=CASE WHEN event LIKE 'copilot/%' OR event LIKE 'retry/%' OR event LIKE 'trial/%' THEN event END
                           WHERE job=? AND status IN ('queued','review')""", (now, ident))
             db.execute("DELETE FROM grants WHERE job=?", (ident,))
             db.execute("DELETE FROM routes WHERE job=?",(ident,))
@@ -186,9 +186,11 @@ class Store:
             job=json.loads(row[0])
             if enabled and job["version"]==2:
                 require(everyday.passed(db,job),"Run a successful supervised test of this revision first.")
+                # A second rehearsal must not hide the calendar for an existing task.
+                activated=db.execute("SELECT 1 FROM trials WHERE job=? AND activated=1 LIMIT 1",(ident,)).fetchone()
                 changed=db.execute("UPDATE trials SET activated=1 WHERE job=? AND pin=? AND completed IS NOT NULL AND activated=0",
                                    (ident,everyday.trial_pin(job)))
-                if changed.rowcount:
+                if changed.rowcount and not activated:
                     now=time.time()
                     db.execute("UPDATE jobs SET anchor=?,last=? WHERE id=?",(now,now,ident))
             updated = db.execute("UPDATE jobs SET enabled=? WHERE id=?", (bool(enabled), ident))
@@ -205,7 +207,10 @@ class Store:
         with self.db() as db:
             row = db.execute("SELECT * FROM runs WHERE id=?", (ident,)).fetchone()
             require(row, "Unknown run.")
-            return dict(row,inputs=auxiliary(db,ident))
+            blocked=row["status"]=="cancelled" and (
+                (row["event"] or "").startswith("replaced/") or
+                db.execute("SELECT 1 FROM artifacts WHERE run=?",(ident,)).fetchone() is not None)
+            return dict(row,inputs=auxiliary(db,ident),retryBlocked=blocked)
 
     def queue(self, ident, source=None, event=None, *, expected=None, now=None, expected_sha=None, prechecked=None, expected_inputs=None, dependencies=(), trial=False):
         job = self.job(ident)
@@ -479,6 +484,7 @@ class Store:
     def retry(self, ident):
         row = self.get(ident)
         require(row["status"] in ("failed","resolved","cancelled","expired"), "Resolve the outcome first.")
+        require(not row["retryBlocked"],"This report was isolated or superseded. Check its history and scheduled dates.")
         require(json.loads(row["spec"])["trigger"]["kind"]!="after_all",
                 "Check all prerequisites and let the next complete set start this job.")
         require(not (row["event"] or "").startswith("trial/"),"Start a new supervised test.")
@@ -504,7 +510,7 @@ class Store:
                 db.execute("DELETE FROM artifacts WHERE run=?",(row["id"],))
                 db.execute("DELETE FROM totals WHERE run=?",(row["id"],))
                 db.execute("DELETE FROM timeline WHERE run=?",(row["id"],))
-                for table in ("checkpoints","waits","notices","metrics","volumes","feedback"):
+                for table in ("checkpoints","waits","notices","metrics","volumes","feedback","connectivity"):
                     db.execute(f"DELETE FROM {table} WHERE run=?",(row["id"],))
                 db.execute("""UPDATE runs SET status='archived',spec='{}',source='',message='',output='',
                         approval='',sha='' WHERE id=?""",(row["id"],))
@@ -562,7 +568,12 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             db.execute("""UPDATE runs SET status='cancelled',finished=?,message='Copilot session ended.'
                           WHERE event LIKE 'copilot/%' AND status IN ('queued','review')""", (time.time(),))
-            db.execute("UPDATE waits SET allowed=0,wake=CASE WHEN wake=-1 THEN 0 ELSE wake END")
+            # Discard feedback routes when their exact task or runtime has changed.
+            for route in db.execute("SELECT routes.job,routes.pin,jobs.spec FROM routes LEFT JOIN jobs ON routes.job=jobs.id").fetchall():
+                if not route["spec"] or route["pin"]!=everyday.trial_pin(json.loads(route["spec"])):
+                    db.execute("DELETE FROM routes WHERE job=?",(route["job"],))
+            db.execute("""UPDATE waits SET allowed=0,wake=CASE WHEN wake=-1 THEN 0 ELSE wake END
+                       WHERE run IN (SELECT id FROM runs WHERE status IN ('queued','review'))""")
             for task in db.execute("SELECT spec FROM jobs WHERE enabled=1").fetchall():
                 job=json.loads(task[0])
                 if job["version"]==2 and not everyday.passed(db,job):
@@ -577,7 +588,14 @@ class Store:
                     continue
                 token = grant(spec,row["sha"],manifest)
                 if token != row["approval"]:
-                    status = "review" if spec["version"]==2 or any(s["op"] in RISK for s in spec["steps"]) else "queued"
+                    if spec["version"]==2:
+                        # Trial pins and approvals include the interpreter and release.
+                        # Never run an obsolete trial or strand its replacement behind it.
+                        db.execute("""UPDATE runs SET status='cancelled',finished=?,
+                            message='Runtime changed. Test the current version before reactivating.'
+                            WHERE id=?""",(time.time(),row["id"]))
+                        continue
+                    status = "review" if any(s["op"] in RISK for s in spec["steps"]) else "queued"
                     db.execute("UPDATE runs SET status=?,approval=? WHERE id=?", (status,token,row["id"]))
             db.execute("""UPDATE runs SET status='uncertain',finished=?,
                        message='Runner interrupted. Check effects before resolving. No automatic replay.'

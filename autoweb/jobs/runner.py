@@ -221,16 +221,21 @@ class Runner:
     def loop(self, *, recover=True):
         if recover:
             self.store.recover()
-        scanner = None
+        scanner = readiness = None
         tick = 0
+        def check_sites():
+            try:
+                if not self.store.setting("paused"):
+                    laptop.scan(self.store,closing=self.closing)
+                    if self.copilot and not self.closing.is_set():
+                        from .feedback import poll
+                        poll(self.copilot)
+            except Exception:
+                self.alert = "Could not check site or chat readiness. Review Activity and Connections."
+
         def scan():
             try:
                 self.store.tick()
-                if not self.store.setting("paused"):
-                    laptop.scan(self.store)
-                    if self.copilot:
-                        from .feedback import poll
-                        poll(self.copilot)
                 if time.monotonic()>=self.next_backup:
                     self.next_backup=time.monotonic()+3600
                     if laptop.preferences(self.store)["backup"]:
@@ -243,9 +248,14 @@ class Runner:
                 try:
                     refresh = self.wake.is_set()
                     self.wake.clear()
-                    if (time.monotonic()>=tick or refresh) and not (scanner and scanner.is_alive()):
-                        scanner = threading.Thread(target=scan,daemon=True)
-                        scanner.start()
+                    if time.monotonic()>=tick or refresh:
+                        # A slow VPN or private chat must not block local schedules.
+                        if not scanner or not scanner.is_alive():
+                            scanner = threading.Thread(target=scan,daemon=True)
+                            scanner.start()
+                        if not readiness or not readiness.is_alive():
+                            readiness=threading.Thread(target=check_sites,daemon=True)
+                            readiness.start()
                         tick = time.monotonic()+4
                     self.step()
                 except Exception as error:
@@ -255,6 +265,8 @@ class Runner:
             self.command("exit")
             if scanner:
                 scanner.join(5)
+            if readiness:
+                readiness.join(5)
 
 
 def start(store, background=False):

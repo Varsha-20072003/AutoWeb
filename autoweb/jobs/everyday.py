@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS trials(
 CREATE INDEX IF NOT EXISTS trials_job ON trials(job,pin,completed);
 CREATE TABLE IF NOT EXISTS trial_inputs(run TEXT PRIMARY KEY, sha TEXT, inbox TEXT);
 CREATE TABLE IF NOT EXISTS step_grants(job TEXT, step INTEGER, pin TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS connectivity(run TEXT PRIMARY KEY, checked REAL);
 CREATE TABLE IF NOT EXISTS waits(
  run TEXT PRIMARY KEY, reason TEXT, attempts INTEGER DEFAULT 0, wake REAL DEFAULT 0, allowed REAL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS metrics(run TEXT PRIMARY KEY, pin TEXT, rows INTEGER, accepted INTEGER, at REAL);
@@ -157,7 +158,7 @@ def schedule(store,row,job,now):
                          AND r.status IN ('queued','review') AND r.started IS NULL""",
                          (ident,anchor,latest)).fetchall()
                     for prior in pending:
-                        db.execute("""UPDATE runs SET event=NULL,status='cancelled',finished=?,
+                        db.execute("""UPDATE runs SET event='replaced/'||id,status='cancelled',finished=?,
                                    message='Replaced by a newer scheduled date.' WHERE id=?""",(now,prior[0]))
                         db.execute("UPDATE occurrences SET state='missed',run=NULL WHERE run=?",(prior[0],))
                 db.execute("UPDATE occurrences SET state='missed' WHERE job=? AND anchor=? AND state='due' AND due<?",

@@ -2,6 +2,7 @@
 import ctypes as c
 import json
 import os
+from pathlib import Path
 import shutil
 import socket
 import time
@@ -60,14 +61,20 @@ def permitted(db,run,job,unlocked,now):
         if wait["allowed"]:
             db.execute("UPDATE waits SET allowed=0,reason=? WHERE run=?",(ATTENTION,run["id"]))
         return False
+    if job.get("policy",{}).get("network",True) and targets(job) and (not visible(job) or wait["allowed"]>now):
+        # A successful check before sleep or a long queue is no longer reliable.
+        stamp=db.execute("SELECT checked FROM connectivity WHERE run=?",(run["id"],)).fetchone()
+        if not stamp or now-stamp[0]>60 or stamp[0]-now>120:
+            db.execute("UPDATE waits SET wake=?,reason='Checking the approved site.' WHERE run=?",(now,run["id"]))
+            return False
     if visible(job):
         if quiet(db,now):
             if wait["allowed"]:
                 db.execute("UPDATE waits SET allowed=0, reason=? WHERE run=?",(ATTENTION,run["id"]))
             return False
-        if wait["allowed"]<=now:
+        if wait["allowed"]<=now or wait["allowed"]>now+30:
             if wait["reason"]!=ATTENTION:
-                db.execute("UPDATE waits SET reason=? WHERE run=?",(ATTENTION,run["id"]))
+                db.execute("UPDATE waits SET reason=?,allowed=0 WHERE run=?",(ATTENTION,run["id"]))
             return False
     return True
 
@@ -97,7 +104,8 @@ def online(site):
         return False
 
 
-def scan(store,now=None):
+def scan(store,now=None,*,closing=None):
+    simulated=now is not None
     now=time.time() if now is None else now
     with store.db() as db:
         rows=db.execute("""SELECT r.spec,w.* FROM waits w JOIN runs r ON r.id=w.run
@@ -105,20 +113,27 @@ def scan(store,now=None):
                 AND w.wake>=0 AND w.wake<=? ORDER BY w.wake LIMIT 8""",(now,)).fetchall()
     cached={}
     for row in rows:
+        if closing and closing.is_set():
+            return
         job=json.loads(row["spec"])
         reason=""
         if job.get("policy",{}).get("network",True):
             for site in targets(job):
+                if closing and closing.is_set():
+                    return
                 if site not in cached:
                     cached[site]=online(site)
                 if not cached[site]:
                     reason="Site unreachable. Check your connection or VPN."
                     break
         n=row["attempts"]
+        checked=now if simulated else time.time()
         with store.db() as db:
-            db.execute("""UPDATE waits SET wake=?,attempts=?,reason=? WHERE run=? AND wake=?""",
-                       (now+DELAYS[min(n,4)] if reason else -1,n+1 if reason else 0,
+            updated=db.execute("""UPDATE waits SET wake=?,attempts=?,reason=? WHERE run=? AND wake=?""",
+                       (checked+DELAYS[min(n,4)] if reason else -1,n+1 if reason else 0,
                         reason or (ATTENTION if visible(job) else ""),row["run"],row["wake"]))
+            if updated.rowcount and not reason:
+                db.execute("INSERT OR REPLACE INTO connectivity VALUES(?,?)",(row["run"],checked))
 
 
 def preferences(store,values=None):
@@ -131,9 +146,14 @@ def preferences(store,values=None):
     require(v["mode"] in ("adaptive","light","fast") and all(type(v[k]) is bool for k in ("dnd","errors"))
             and isinstance(v["backup"],str) and isinstance(v["quiet"],str) and (not v["quiet"] or re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d",v["quiet"])),
             "Check speed or quiet hours. Use HH:MM-HH:MM.")
-    if v["backup"]:
-        from .vault import directory
-        directory(store,v["backup"])
+    if "backup" in values:
+        from .vault import discover
+        folder=v["backup"]
+        items=discover(store,folder) if folder else []
+        with store.db() as db:
+            owned={r[0] for r in db.execute("SELECT path FROM backups")}
+        imported=[r for r in items if str(Path(folder)/"AutoWeb Backups"/(r["sha"]+".snapshot")) not in owned]
+        store.setting("backupIndex",dict(folder=folder,items=imported[:24]))
     return store.setting("preferences",v)
 
 

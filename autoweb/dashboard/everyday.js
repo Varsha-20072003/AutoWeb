@@ -284,7 +284,7 @@ async function extras(cmd,id){
    const key=await designApi('adopt',id,{pin:proposal.pin,codeReviewed:!!$('#reviewCode')?.checked});
    modal.close();return libraryCommand('openDraft',key);
  }
- case 'link':routePreview=await desk('destination');return popup('Share with a verified Teams chat?',`<p>Account <strong>${e(routePreview.account)}</strong> · Private conversation <strong>${e(routePreview.thread)}</strong></p><p>Link this revision to the account and conversation above. Future successful runs may send status and row counts when unlocked. If you enabled error help, failures send a step number and action name. No content or files are sent automatically.</p>`,tool('connect','Link this revision',id,'primary'));
+ case 'link':routePreview=await desk('destination',id);return popup('Share with a verified Teams chat?',`<p>Task <strong>${e(routePreview.name)}</strong></p><p>Account <strong>${e(routePreview.account)}</strong> · Private conversation <strong>${e(routePreview.thread)}</strong></p><p>Link this revision to the account and conversation above. Future successful runs may send status and row counts when unlocked. If you enabled error help, failures send a step number and action name. No content or files are sent automatically.</p>`,tool('connect','Link this revision',id,'primary'));
  case 'connect':case 'unlink':await desk('link',id,{enable:cmd==='connect',pin:routePreview?.pin});break;
  case 'preferences':{
    const p=state.preferences;
