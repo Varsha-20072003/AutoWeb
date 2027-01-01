@@ -20,7 +20,7 @@ def permission(job, columns, maximum):
     step = job["steps"][-1]
     require(step["op"]=="lookup" or step["op"]=="export" and step["name"].lower().endswith(".csv"),
             "File return requires a lookup or a final CSV export.")
-    require(not any(s["op"]=="guard" for s in job["steps"]), "Use an unconditional export for file return.")
+    require(not any(s["op"] in ("guard","if_rows") for s in job["steps"]), "Use an unconditional export for file return.")
     return dict(columns=columns,maximum=maximum)
 
 

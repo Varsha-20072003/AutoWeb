@@ -11,12 +11,14 @@ from . import desktop
 from .model import ROOT, describe, encode, plan, require, web_url
 from .store import regular
 from .templates import templates
+from .library import Library, guidance
 
 
 class Studio:
     def __init__(self, runner):
         self.runner = runner
         self.store = runner.store
+        self.library = Library(self.store)
         self.browser = self.page = None
         self.browser_name = None
         self.started = False
@@ -33,6 +35,8 @@ class Studio:
     def dispatch(self, action, data):
         r, store = self.runner,self.store
         ident = data.get("id")
+        if action=="library":
+            return self.library.dispatch(data)
         if action=="copilot":
             return r.copilot.dispatch(data)
         if action=="cancelRun":
@@ -47,7 +51,7 @@ class Studio:
         if action=="init":
             return dict(**describe(),templates=templates(),capabilities=r.info)
         if action=="state":
-            return dict(**store.state(),capacity=r.limits,copilot=r.copilot.status(),alert=r.alert,hotkey=r.hotkey,interactive=r.interactive,
+            return dict(**store.state(),library=self.library.state(),capacity=r.limits,copilot=r.copilot.status(),alert=r.alert,hotkey=r.hotkey,interactive=r.interactive,
                         tray=r.has_tray,recording=bool(r.recording),captures=len(r.captures),
                         recorderBrowser=self.browser_name,recorderStarted=self.started)
         if action=="plan":
@@ -98,6 +102,7 @@ class Studio:
                 totals = db.execute("SELECT counts FROM totals WHERE run=?",(ident,)).fetchone()
                 run["counts"] = json.loads(totals[0]) if totals else {}
                 timeline = [dict(r) for r in db.execute("SELECT * FROM timeline WHERE run=? ORDER BY step",(ident,))]
+            run["guidance"] = guidance(run,job)
             return dict(run=run,job=job,review=review,timeline=timeline)
         if action=="cancel":
             run=store.get(ident)

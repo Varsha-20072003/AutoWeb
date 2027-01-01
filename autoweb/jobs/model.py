@@ -42,6 +42,9 @@ ACTIONS = {
     "web": ("Run a recorded browser workflow", "browser profile flow inputs approvals"),
     "desktop": ("Control an approved Windows application", "action app title control value x y width height endX endY dpi"),
     "delay": ("Wait for a fixed number of seconds", "seconds"),
+    "if_rows": ("If the table has at least this many rows", "minimum"),
+    "otherwise": ("Otherwise", ""),
+    "end_if": ("End condition", ""),
     "guard": ("Skip steps when a row count check fails", "minimum skip"),
     "handoff": ("Prepare a local Copilot return packet", "destination message"),
     "deliver": ("Send a reviewed report to a pinned web conversation",
@@ -152,6 +155,7 @@ def _validate(job):
     source = kind in ("watch", "after") or job.get("source")
     outputs = set()
     readable = bool(source)
+    branches = []
     for i, s in enumerate(steps):
         require(isinstance(s, dict) and s.get("op") in ACTIONS, "Choose a supported action.")
         op = s["op"]
@@ -188,9 +192,25 @@ def _validate(job):
                 require(s.get("file") and isinstance(s.get("key"),str) and s["key"].strip()
                         and s.get("mode","left") in ("left","inner","missing","changes"),
                         "Choose a reference table, ID column and match mode.")
+        if op=="if_rows":
+            require(integer(s.get("minimum"),0,2**53-1) and len(branches)<8,
+                    "Enter a minimum row count and use at most eight nested conditions.")
+            branches.append([i,readable,None])
+        if op=="otherwise":
+            require(branches and branches[-1][2] is None and branches[-1][0]+1<i,
+                    "Place Otherwise after the actions inside one open condition.")
+            branches[-1][2] = readable
+            branches[-1][0] = i
+            readable = branches[-1][1]
+        if op=="end_if":
+            require(branches and branches[-1][0]+1<i,"End a condition after at least one action.")
+            _,initial,then = branches.pop()
+            readable = readable and (initial if then is None else then)
         if op == "guard":
             require(integer(s.get("minimum")) and integer(s.get("skip"),1,len(steps)-i-1),
                     "Set a minimum row count and select how many following steps to skip.")
+            require(all(x.get("op") not in ("if_rows","otherwise","end_if") for x in steps[i+1:i+1+s["skip"]]),
+                    "A skip cannot cross a condition boundary.")
         if "parallel" in s:
             require(integer(s["parallel"],1,6) and (op=="lookup" or s["parallel"]==1 or
                     s.get("each")),
@@ -278,6 +298,7 @@ def _validate(job):
             require(isinstance(s.get("folder"),str) and s["folder"].strip() and "**" not in s.get("pattern","") and re.fullmatch(r"[\w.*? -]+", s.get("pattern", "")), "Choose a folder and pattern.")
         if "browser" in s:
             require(s["browser"] in BROWSERS, "Choose an installed browser.")
+    require(not branches,"Add End condition to close every open branch.")
     return job
 
 
@@ -311,6 +332,15 @@ class Job:
     def step(self, op, **options):
         self.spec["steps"].append(dict(op=op, **options))
         return self
+
+    def if_rows(self, minimum=1):
+        return self.step("if_rows",minimum=minimum)
+
+    def otherwise(self):
+        return self.step("otherwise")
+
+    def end_if(self):
+        return self.step("end_if")
 
     def sql_lab(self, file="$input", **options):
         if file != self.input:

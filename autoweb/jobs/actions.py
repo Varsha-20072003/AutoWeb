@@ -248,6 +248,7 @@ def execute(store, ident):
     completed = skipped = 0
     report_hash = None
     skip = 0
+    branches = []
     last = None
     try:
         for number,s in enumerate(job["steps"],1):
@@ -256,12 +257,24 @@ def execute(store, ident):
                 skip -= 1
                 continue
             op = s["op"]
+            control = op in ("if_rows","otherwise","end_if")
+            if op=="if_rows":
+                branches.append(len(rows)>=s["minimum"])
+            elif op=="otherwise":
+                branches[-1] = not branches[-1]
+            elif op=="end_if":
+                branches.pop()
+            if not control and not all(branches):
+                skipped += 1
+                continue
             if op in inputs.TABLES:
                 s = dict(s,file=str(staged[number][0]))
             with store.db() as db:
                 db.execute("INSERT INTO timeline VALUES(?,?,?,?,NULL)",(ident,number,op,time.time()))
                 db.execute("UPDATE runs SET step=?,message=? WHERE id=?", (number,op,ident))
-            if op=="sample":
+            if control:
+                pass
+            elif op=="sample":
                 rows = [{"region":"North","amount":"25"},{"region":"South","amount":"12"},{"region":"North","amount":"11"}]
             elif op=="guard":
                 if len(rows)<s["minimum"]:

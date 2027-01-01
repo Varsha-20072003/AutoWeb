@@ -18,7 +18,7 @@ DOC = "AutoWeb-Copilot-Instructions.md"
 ALIAS = r"[a-z][a-z0-9_-]{0,47}"
 # Exclude indirect inputs, uploads, scripting, desktop writes and arbitrary recorded actions.
 LOCAL = {"sample","read","stream","validate","clean","filter","sort","map","calculate","group",
-         "export","split","guard","handoff","lookup","sql","delay","copy"}
+         "export","split","if_rows","otherwise","end_if","guard","handoff","lookup","sql","delay","copy"}
 ACTIVE = {"waiting","queued","review","running","sending","connecting"}
 LANGUAGE = "Use one exact JSON object, with no extra fields, prose, code blocks or attachments."
 

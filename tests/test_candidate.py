@@ -184,3 +184,70 @@ class Release(unittest.TestCase):
             schedule(text,parse_script(text),2,True)
         text = create+group+create.replace("one","two")
         self.assertEqual(schedule(text,parse_script(text),2,True),{2:2,3:2})
+
+    def test_nested_branches_and_false_side(self):
+        job = (Job("Branches").step("sample").if_rows(4).step("delay",seconds=100)
+               .otherwise().if_rows(3).step("export",name="yes.csv")
+               .otherwise().step("export",name="no.csv").end_if().end_if())
+        with patch("autoweb.jobs.actions.time.sleep") as timer:
+            run = self.run_job(job)
+            timer.assert_not_called()
+        self.assertEqual(run["status"],"done")
+        self.assertEqual(Path(run["output"]).name,"yes.csv")
+        self.assertFalse(Path(run["output"]).with_name("no.csv").exists())
+        for broken in (Job("A").if_rows(),Job("B").otherwise(),
+                       Job("C").if_rows().step("sample").otherwise().end_if(),
+                       Job("D").step("guard",minimum=2,skip=1).if_rows().step("sample").end_if()):
+            with self.assertRaises(ValueError):
+                validate(broken.spec)
+
+    def test_drafts_have_no_execute_grant_and_ignore_late_updates(self):
+        save = self.studio.library.dispatch
+        token = "f"*32
+        job = Job("draft").step("sample").spec
+        request = dict(op="draft",job=job,id=token,sequence=2)
+        self.assertTrue(save(request))
+        self.assertFalse(save(dict(request,sequence=1)))
+        self.assertEqual(save(dict(op="openDraft",id=token))["job"],job)
+        self.assertEqual(self.store.state()["jobs"],[])
+        save(dict(op="deleteDraft",id=token))
+        self.assertFalse(save(dict(request,sequence=3)))
+        self.assertEqual(self.studio.library.state()["drafts"],[])
+        with self.assertRaises(ValueError):
+            save(dict(op="place",kind="url",id="portal",value="https://example.invalid/?secret=test"))
+
+    def test_real_studio_recovery_favorites_and_locations(self):
+        self.register()
+        src = self.root/"example.csv"
+        src.write_text("id\n1\n")
+        self.studio.library.dispatch(dict(op="place",kind="file",id="example",value=str(src)))
+        server = studio(self.r,"example")
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        self.addCleanup(server.shutdown)
+        url = "http://127.0.0.1:"+str(server.server_port)
+        with Browser(self.browser_name(),headless=True,profile=None,origins=[url],timeout=7000) as app:
+            page = app.new_page()
+            page.goto(url+"/#example")
+            click = lambda css: page.locator(css).click()
+            click("nav [data-id=Automations]")
+            click("[data-cmd=lib-favorite]")
+            page.wait_until({"text":"Unpin"})
+            click("[data-cmd=edit]")
+            page.locator('[data-place=source]').select("example")
+            self.assertEqual(page.locator('[data-path=source]').value(),str(src))
+            click("[data-id=if_rows]")
+            click("[data-id=sample]")
+            click("[data-id=end_if]")
+            click("nav [data-id=Home]")
+            click("[data-cmd=leaveDraft]")
+            page.wait_for("[data-cmd=lib-openDraft]")
+            self.assertEqual(page.locator("[data-cmd=queue]").count(),1)
+            self.store.save(Job("Report").step("sample").spec)
+            click("nav [data-id=Library]")
+            page.wait_for("[data-cmd=lib-openDraft]")
+            click("[data-cmd=lib-openDraft]")
+            page.wait_for("[data-path=name]")
+            self.assertEqual(page.locator("[data-path=id]").value(),"")
+            self.assertEqual(page.locator("[data-step]").count(),5)
+            self.assertEqual(self.store.state()["runs"],[])

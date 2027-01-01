@@ -121,3 +121,24 @@ tools\Start-AutoWeb.bat
 ```
 
 Check the sample workbook, second launch, tray actions, emergency hotkey, lock and wake, work profile sign-in, per-control capture on a disposable window, mixed display scaling, file dialogs and DPAPI. Use synthetic SELECT values for the SQL pilot. Test delivery only with approved synthetic data on a test account. Verify no managed browser block occurs. Measure idle CPU and RSS over 24 hours with normal schedules. Targets are under 1% idle CPU, under 100 MB idle runner RSS and three seconds for startup on a reference Windows machine. These are validation targets. Beta testing on Linux does not certify them.
+
+## Library, branches and drafts
+
+- Pin an enabled manual task in **Automations** for one-click access on Home. **Library → Use as template** creates a new editable task. Review the copied steps and paths. Approvals stay with the original. The progress bar shows the current step number, not elapsed time.
+- Use **Library → Add location** to remember a local file, directory, website or Windows executable. Pick a saved location next to the corresponding field when building a task. The builder copies the value. Removing the alias later leaves the task unchanged. Copilot cannot resolve Library locations.
+- Use **Keep draft** to save a work in progress. Optional autosave records changes after leaving a field. Drafts are stored in your local runner database, up to 30 recent entries. Drafts older than 30 days are removed when Studio starts. If the saved task changed before recovery, the editor opens a copy with an empty ID. Drafts cannot run until validated and saved as tasks. Never put passwords in draft fields.
+- Use **If the table has at least this many rows**, add actions, optionally choose **Otherwise**, add alternatives and finish with **End condition**. Conditions inspect the in-memory table. Use Read after a file download. Streaming writes a file without populating the in-memory table. You can nest eight levels. Open **Flow outline** to jump between steps. Preview rejects misplaced branches or numeric skips that cross a branch.
+- A job's complete definition determines whether review is required, including steps inside conditional branches. History records only actions that actually ran and offers local guidance after failures.
+
+```python
+from autoweb import Job
+
+job = (Job("Review volume")
+       .step("sample")
+       .if_rows(10)
+       .step("split", size=10)
+       .otherwise()
+       .export_excel("small.xlsx")
+       .end_if())
+print(job.preview())
+```
