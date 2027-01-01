@@ -213,8 +213,9 @@ class Runner:
                 except Exception:
                     self.store.finish(rid,"uncertain","Worker unavailable. Check permissions and run history.")
 
-    def loop(self):
-        self.store.recover()
+    def loop(self, *, recover=True):
+        if recover:
+            self.store.recover()
         scanner = None
         tick = 0
         def scan():
@@ -258,6 +259,7 @@ def start(store, background=False):
                     time.sleep(.1)
             raise RuntimeError("AutoWeb is already running. Open Studio from the tray.")
         marker.unlink(missing_ok=True)
+        store.recover()
         runner = Runner(store)
         token = secrets.token_hex(24)
         server = studio(runner,token)
@@ -282,7 +284,7 @@ def start(store, background=False):
             if not background:
                 print("AutoWeb Studio (private link)",runner.url,flush=True)
                 runner.command("open")
-            runner.loop()
+            runner.loop(recover=False)
         finally:
             runner.command("exit")
             marker.unlink(missing_ok=True)

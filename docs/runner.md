@@ -1,4 +1,4 @@
-# Using AutoWeb 4 beta
+# Using AutoWeb 4
 
 ## First five minutes
 
@@ -14,7 +14,7 @@ A browser controls its own named profile. Finish approved sign-in yourself. The 
 
 **Settings → Change limits** controls independent jobs. The defaults are four workers in total, two file jobs, two website jobs and one Python process. You can select up to eight workers, four file jobs, four website jobs and two Python processes. Use one worker for strict ordering. Each job ID runs once at a time. Jobs sharing a browser profile wait for each other. Assign jobs- followed by a short lowercase name to start an independent browser profile. A different profile may require a new approved sign-in. SQL Lab uses one controller with [optional parallel SELECT groups](sql-script.md#opt-in-parallel-select-groups). Desktop work runs alone and waits for live chat sessions.
 
-Older queued jobs earn a priority point every ten minutes. **History → Details → Stop this run** interrupts only that worker. Check for side effects before repeating work. **Monthly** allows a day number, the final day, first weekday or last weekday. Short months use their final day when necessary. Weekdays exclude weekends. Local holidays are not inferred.
+Older queued jobs earn a priority point every ten minutes. **History → Details → Stop this run** interrupts only that worker. Check for side effects before repeating work. **Monthly** allows a day number, the final day, first weekday or last weekday. Short months use their final day when necessary. Weekdays exclude weekends. Specify local holidays under Excluded dates.
 
 Use **Stream and validate a large table** with a CSV, TSV or JSONL source and an XLSX output to write literal cells without buffering the workbook. Data sheets split after 1,048,575 records. All four output types support required columns, exact row count and a unique ID check. The ID index uses scratch SQLite to keep memory bounded. The small workbook reader has its own size limits.
 
@@ -39,12 +39,12 @@ Choose **Templates → Copilot SQL assistant**. Set the full SQL Lab page, Edge 
 
 ## Python and Copilot
 
-For the **Copilot** page, see [request setup, synthetic checks and CSV reconciliation](copilot.md). Start in manual mode. Teams and web automation require site-specific controls and a successful test. Keep the input files and result rows local.
+For the **Copilot** page, see [request setup, synthetic checks and CSV reconciliation](copilot.md). Start in manual mode. Teams and web automation require site-specific controls and a successful test. Input files and result rows stay local by default. Only the verified private Edge pilot supports a separately approved CSV projection.
 
 
 The Python assistant template watches *.py. AutoWeb checks the bytes, shows the source and requires an explicit decision. Approve once or trust that exact revision under this job. The interpreter runs in isolated mode with a reduced environment and the new output folder as its current directory. Standard output and errors stay there. The script still has your Windows permissions and can access network services. Never trust code you cannot review. Sidecar imports and interactive prompts are unsuitable for these jobs.
 
-**Handoff** creates Copilot.txt alongside the output. Check the files and attach them in the intended Microsoft 365 Copilot or VS Code chat only where permitted. The destination field is descriptive. A download gives no reliable information about the originating chat. VS Code uses manual handoff in this beta.
+**Handoff** creates Copilot.txt alongside the output. Check the files and attach them in the intended Microsoft 365 Copilot or VS Code chat only where permitted. The destination field is descriptive. A download gives no reliable information about the originating chat. VS Code uses manual handoff.
 
 **Deliver** is an advanced browser action for a tested web composer. It requires an exact HTTPS conversation URL, visible account identifier, unique account, file input, attachment, message, Send and receipt selectors, an explicit message and a list of allowed column names. Place it last, immediately after a CSV, TSV or JSONL export. Review the field values and authorization to share data before approving the job. The worker verifies an empty draft, the destination, column names, uploaded filename and fresh receipt count. Upload itself shares data. A column allowlist cannot classify sensitive values. A missing or ambiguous control stops execution. Never repeat a delivery without checking the destination. The generic adapter has not been validated against a live Copilot tenant.
 
@@ -120,7 +120,7 @@ python tools\validate.py edge chrome
 tools\Start-AutoWeb.bat
 ```
 
-Check the sample workbook, second launch, tray actions, emergency hotkey, lock and wake, work profile sign-in, per-control capture on a disposable window, mixed display scaling, file dialogs and DPAPI. Use synthetic SELECT values for the SQL pilot. Test delivery only with approved synthetic data on a test account. Verify no managed browser block occurs. Measure idle CPU and RSS over 24 hours with normal schedules. Targets are under 1% idle CPU, under 100 MB idle runner RSS and three seconds for startup on a reference Windows machine. These are validation targets. Beta testing on Linux does not certify them.
+Check the sample workbook, second launch, tray actions, emergency hotkey, lock and wake, work profile sign-in, per-control capture on a disposable window, mixed display scaling, file dialogs and DPAPI. Use synthetic SELECT values for the SQL pilot. Test delivery only with approved synthetic data on a test account. Verify no managed browser block occurs. Measure idle CPU and RSS over 24 hours with normal schedules. Targets are under 1% idle CPU, under 100 MB idle runner RSS and three seconds for startup on a reference Windows machine. These are validation targets. Testing on Linux does not certify them.
 
 ## Library, branches and drafts
 
@@ -141,4 +141,27 @@ job = (Job("Review volume")
        .export_excel("small.xlsx")
        .end_if())
 print(job.preview())
+```
+
+## Scheduling around holidays and other tasks
+
+In **New task**, choose **Every day**, **On weekdays** or **Monthly**. Enter excluded dates as comma-separated YYYY-MM-DD values. Up to 366 dates are supported. Local time follows the PC. **First weekday** and **Last weekday** move within the month to an available weekday. A numbered day or **Last day** skips an excluded date. When catch-up is enabled a missed eligible slot can still run later. For a strict blackout, disable catch-up and pause the queue before the blackout begins.
+
+To wait for two reports, save both tasks first. In the third task choose **After all selected tasks finish**, check both names and set the third task's own source if needed. Only successful local runs finished since the third task was saved count. AutoWeb takes the oldest unused success from each of 2–20 distinct jobs. It remembers each set once, even after a restart. This pairs completions in order without comparing business dates or automatically merging outputs. Check dates in your inputs. Use the single prerequisite trigger to pass one report directly to its successor.
+
+If one task fails, check **History** and resolve the cause. A Copilot completion cannot start another task. Editing the dependent definition resets its start point. Keep history for any completions still waiting for their partners. If a group run fails, resolve any external effects and supply a new complete set. Cycles and manual starts of group tasks are blocked.
+
+These examples preview definitions locally. To use the group, save two manual tasks named `north` and `south` first. Save the group before running either upstream task.
+
+```python
+from autoweb import Job
+
+month = (Job("Month end")
+         .trigger("monthly", day="last-weekday", time="17:00",
+                  holidays=["2027-12-31"], catchup=False)
+         .step("sample").export_excel("month.xlsx"))
+group = (Job("After both").after_all("north", "south")
+         .step("sample").export_excel("finished.xlsx"))
+print(month.preview())
+print(group.preview())
 ```

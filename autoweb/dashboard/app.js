@@ -65,7 +65,7 @@ function go(name) {
   window.scrollTo(0,0);
 }
 function desc(t) {
-  const types={monthly:'Monthly · '+t.day,watch:'Watch '+t.pattern,after:'After '+jobName(t.job),interval:'Every '+t.minutes+' minutes',manual:'On demand',application:'App opens',startup:'At runner startup',weekdays:t.days?.length?'Selected days':'Weekdays',daily:'Daily'};
+  const types={after_all:'After '+(t.jobs||[]).map(jobName).join(' + '),monthly:'Monthly · '+t.day,watch:'Watch '+t.pattern,after:'After '+jobName(t.job),interval:'Every '+t.minutes+' minutes',manual:'On demand',application:'App opens',startup:'At runner startup',weekdays:t.days?.length?'Selected days':'Weekdays',daily:'Daily'};
   const label=t.days?.length===7?'Daily':t.days?.length?t.days.map(d=>['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][d]).join(', '):types[t.kind];
   return label+(t.time?' at '+t.time:'')+(t.window?' · Run window '+t.window:'');
 
@@ -103,6 +103,7 @@ function jobList(jobs) {
     let action=b('queue','Run',j.id,'small','play');
     if(!j.enabled)action=b('enable','Enable',j.id,'small');
     else if(hold)action=b('inspect','Verify outcome',hold.id,'small danger');
+    else if(j.trigger.kind==='after_all')action=b('edit','Prerequisites',j.id,'small');
     else if(j.trigger.kind==='after')action=b('options','Prerequisite',j.trigger.job,'small');
     else if(j.trigger.kind==='watch')action=b('run','Scan',j.id,'small','play');
     return `<div class="list">${mark(j.trigger.kind==='watch'?'Inbox':'Automations')}<div><h3>${e(j.name)}</h3><small>${e(scheduleText(j))} · ${j.steps.length} step${j.steps.length===1?'':'s'}${j.enabled?'':' · Disabled'}</small>${j.error?`<p class="callout">${e(j.error)}</p>`:''}</div>${bar(b('lib-favorite',state.library.favorites.includes(j.id)?'Unpin':'Pin',j.id,'small quiet')+b('edit','Edit',j.id,'small')+b('options','Options',j.id,'small')+action)}</div>`;
@@ -137,10 +138,21 @@ function dashboard(){
     <section class="panel"><div class="row"><h2>Schedule</h2>${b('nav','Manage','Schedule','small quiet')}</div>${state.jobs.filter(j=>j.enabled&&j.trigger.kind!=='manual').sort(byNext).slice(0,4).map(j=>`<div class="list">${mark('clock')}<div><h3>${e(j.name)}</h3><small>${e(scheduleText(j))}</small></div></div>`).join('')||empty('Your scheduled tasks will appear here.','Schedule')}</section></div>
     <div class="row section"><h2>Start from a template</h2>${b('nav','All templates','Templates','quiet small','arrow')}</div><div class="grid section">${cards(meta.templates.slice(1,4))}</div>`;
 }
+let headerPaused;
 function header(){
-  $('#nav').innerHTML=views.map((k,i)=>(['Workspace','','','','Build','','','','Activity','',''].at(i)?`<small>${['Workspace','','','','Build','','','','Activity'][i]}</small>`:'')+
+  // Preserve keyboard focus and pending clicks across asynchronous status updates.
+  const nav=$('#nav');
+  if(!nav.childElementCount)nav.innerHTML=views.map((k,i)=>(['Workspace','','','','Build','','','','Activity','',''].at(i)?`<small>${['Workspace','','','','Build','','','','Activity'][i]}</small>`:'')+
     b('nav',k,k,page===k?'active':'',k)).join('');
+  for(const item of nav.querySelectorAll('button')){
+    const here=item.dataset.id===page;
+    item.classList.toggle('active',here);
+    if(here)item.setAttribute('aria-current','page');
+    else item.removeAttribute('aria-current');
+  }
   $('#crumb').textContent='Studio   /   '+page;
+  if(headerPaused===!!state.paused)return;
+  headerPaused=!!state.paused;
   $('#controls').innerHTML=b(state.paused?'resume':'pause',state.paused?'Resume':'Pause','','small compact')+b('theme','Theme','','small quiet','moon')+b('stop','Stop all','','small danger','stop')+b('new','New task','','primary','plus');
   $('#runner').innerHTML=badge(state.paused?'queued':'running',state.paused?'Queue paused':'Runner online')+
     `<p>Local workspace · ${e(meta.version)}</p>`+b(state.paused?'resume':'pause',state.paused?'Resume':'Pause queue','','small',state.paused?'play':'pause');
@@ -181,10 +193,15 @@ function render(){
 const labels={profile:'Browser profile (jobs or jobs-name)',template:'Reviewed SELECT with IN (:accounts)',batch:'IDs per batch (1–500)',parallel:'Verified SQL editors (1–6, default 1)',allowedColumns:'Permitted report columns, comma separated',skip:'Steps to skip',name:'Name',id:'Job ID',source:'Source file',kind:'Start this task',time:'Time',days:'Days (Mon = 0)',minutes:'Every N minutes',window:'Time window (09:00-17:00)',job:'After this task',catchup:'Catch up once after sleep',priority:'Priority (0–10)',expires:'Expire after minutes (0 = never)',timeout:'Time limit in seconds',control:'Control name or #automationId',folder:'Folder',pattern:'File pattern',app:'Full application path',title:'Exact window title',url:'Approved website URL',each:'Export each SELECT',create:'Allow reviewed CREATE TABLE AS',required:'Required columns, comma separated',key:'ID column',css:'CSS selector',file:'Second file',sheet:'Worksheet',minimum:'Minimum rows',expected:'Exact row count',nameOutput:'Report filename',args:'Arguments as a JSON list',flow:'Browser steps (JSON)',inputs:'Input values (JSON)',approvals:'Approved action names (JSON list)'};
 const numeric=['parallel','batch','minutes','priority','expires','timeout','minimum','expected','x','y','endX','endY','width','height','size','skip','dpi','seconds','limit'];
 const objects=['flow','args','inputs','approvals','columns','days'];
-const triggerNames={monthly:'Monthly',manual:'When I click Run',watch:'When a file arrives or changes',daily:'Every day',weekdays:'On weekdays',interval:'Every few minutes',startup:'When AutoWeb starts',after:'After another task succeeds',application:'When an app opens'};
+const triggerNames={after_all:'After all selected tasks finish',monthly:'Monthly',manual:'When I click Run',watch:'When a file arrives or changes',daily:'Every day',weekdays:'On weekdays',interval:'Every few minutes',startup:'When AutoWeb starts',after:'After another task succeeds',application:'When an app opens'};
 function field(path,k,v,choices){
   const title=(path.includes('.flow.')&&k==='key'?'Key to press':labels[k])||k.replace(/[A-Z]/g,m=>' '+m.toLowerCase()).replace(/^./,m=>m.toUpperCase());
   const attr=`data-path="${e(path)}"`,val=objects.includes(k)&&v!=null?pretty(v):v;
+  if(k==='jobs'){
+    const choices=state.jobs.filter(j=>j.id!==draft.id);
+    return `<fieldset class="prereqs"><legend>Wait for every task</legend>${choices.map(j=>`<label><input type="checkbox" data-parent="${e(j.id)}" ${(v||[]).includes(j.id)?'checked':''}>${e(j.name)}</label>`).join('')||'<p>Save two other tasks first.</p>'}</fieldset>`;
+  }
+  if(k==='holidays')return `<label>Excluded dates, separated by commas<input ${attr} value="${e((v||[]).join(', '))}" placeholder="2027-01-01, 2027-05-01"></label>`;
   if(k==='days'){
     const days=v||(draft.trigger.kind==='weekdays'?[0,1,2,3,4]:[0,1,2,3,4,5,6]);
     return `<fieldset class="week"><legend>Run on</legend>${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((name,i)=>
@@ -233,7 +250,7 @@ function actionFields(s,i,def){
 }
 function build(){
   const t=draft.trigger;
-  const extra={monthly:'time day catchup',watch:'folder pattern',interval:'minutes catchup',daily:'time days catchup',weekdays:'time days catchup',application:'app',after:'job'}[t.kind]||'';
+  const extra={after_all:'jobs',monthly:'time day holidays catchup',watch:'folder pattern',interval:'minutes catchup',daily:'time days holidays catchup',weekdays:'time days holidays catchup',application:'app',after:'job'}[t.kind]||'';
   view.innerHTML=title(original?'Edit task':'New task','Choose a trigger, add steps and preview the plan.',b('lib-keep','Keep draft')+b('undo','Undo')+b('redo','Redo')+b('plan','Preview')+b('save','Save task','','primary','check'))+
   `<div class="columns section"><div><section class="panel"><h2>1 &nbsp; Task setup</h2><small id="draftStatus">${state.library.autosave?'Autosave enabled':'Use Keep draft to save your progress.'}</small>${fields('',draft,'name id')}${fields('trigger.',t,'kind '+extra)}
   ${!['watch','after'].includes(t.kind)?field('source','source',draft.source):''}
@@ -284,6 +301,10 @@ view.addEventListener('input',ev=>{
 view.addEventListener('change',ev=>{
   const el=ev.target;
   if(el.id==='historyStatus'){statusFilter=el.value;filterHistory()}
+  if(el.dataset.parent!==undefined){
+    const selected=Array.from(view.querySelectorAll('[data-parent]:checked'),x=>x.dataset.parent);
+    change(()=>{draft.trigger.jobs=selected});return;
+  }
   if(el.dataset.day!==undefined){
     const days=Array.from(view.querySelectorAll('[data-day]:checked'),item=>+item.dataset.day);
     if(!days.length){el.checked=true;return toast('Choose at least one day.')}
@@ -298,6 +319,7 @@ view.addEventListener('change',ev=>{
   if(!el.dataset.path)return;
   const parts=el.dataset.path.split('.'),k=parts.pop(),obj=parts.reduce((a,k)=>a[k],draft);
   let v=el.type==='checkbox'?el.checked:el.value;
+  if(k==='holidays'&&v)v=v.split(',').map(x=>x.trim()).filter(Boolean);
   if(v!==''&&numeric.includes(k))v=Number(v);
   if(objects.includes(k)&&v){
     try{v=JSON.parse(v)}catch{el.setCustomValidity('Check this JSON field.');el.reportValidity();return}
@@ -386,7 +408,7 @@ async function inspect(id){
     (run.status==='running'?b('cancelRun','Stop this run',id,'danger'):'')+
     (uncertain?b('decide','I verified the outcome','resolved'):'')+
     (['review','queued'].includes(run.status)?b('decide','Cancel run','cancel','danger'):'')+
-    (!run.event?.startsWith('copilot/')&&['resolved','failed','expired','cancelled'].includes(run.status)?b('retry','Queue a new attempt',id):'')+
+    (job.trigger.kind!=='after_all'&&!run.event?.startsWith('copilot/')&&['resolved','failed','expired','cancelled'].includes(run.status)?b('retry','Queue a new attempt',id):'')+
     (run.output&&meta.capabilities.windows?b('folder','Show folder',id):''));
   showTimeline(timeline);
 }

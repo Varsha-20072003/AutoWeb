@@ -1,46 +1,10 @@
-# AutoWeb 4.0.0-beta.3 | Start here
+# AutoWeb 4.0.0-rc.1 | Start here
 
 **Already installed?** Update once, verify, then launch Studio. For daily use, skip to [step 3](#3-launch-studio-any-day).
 
 [Copilot and CSV lookups](#try-copilot) · [Parallel SELECTs](sql-script.md#opt-in-parallel-select-groups) · [One CSV](#a-run-a-sql-file-and-download-one-csv) · [Several statements](#b-run-several-statements) · [Python](#c-run-sql-from-python) · [Scheduled Excel](#d-schedule-an-excel-report-without-code) · [Watched files](#e-process-files-as-they-arrive) · [Record a routine](#f-record-a-browser-or-windows-routine) · [Troubleshooting](#g-find-a-problem)
 
-**Release SHA-256**
-
-```text
-adc27171a95bddc561461fdee4542a5ec933bd1db3090773f3f45e9d122fe1bf
-```
-
-Enter the shared notepad password only at the hidden password prompt. Compare the checksum above with the [release commit](https://github.com/Varsha-20072003/AutoWeb/commit/ecc0464cdfce187bc105c159c662940c22b109ae).
-
-## 1. Update OR install
-
-Use Windows Command Prompt (CMD). Open the **outer folder** that contains your standalone `setup.py`. The inner `AutoWeb` folder holds the installed program. Keep your own scripts outside that inner folder.
-
-Use Python 3.10+, Node.js 22.4+ and an approved installed Edge or Chrome. No pip or npm packages are needed.
-
-If you have the outer installer from 3.1 or newer, keep it. Otherwise copy this entire file into the outer folder as [setup.py](https://github.com/Varsha-20072003/AutoWeb/blob/ecc0464cdfce187bc105c159c662940c22b109ae/setup.py).
-
-Finish active tasks and choose **Settings → Exit runner** or exit from the tray. Closing a Studio tab leaves the runner active.
-
-If installed, run this command once.
-
-```cmd
-python setup.py update --sha256 adc27171a95bddc561461fdee4542a5ec933bd1db3090773f3f45e9d122fe1bf
-```
-
-**First install only** — If there is no installation yet, use this command instead of update.
-
-```cmd
-python setup.py install --sha256 adc27171a95bddc561461fdee4542a5ec933bd1db3090773f3f45e9d122fe1bf
-```
-
-## 2. Verify
-
-```cmd
-python setup.py verify --sha256 adc27171a95bddc561461fdee4542a5ec933bd1db3090773f3f45e9d122fe1bf
-```
-
-Expect **125 verified files for AutoWeb 4.0.0-beta.3**. Stop if verification fails. After an upgrade, check Approvals for jobs that need a fresh review.
+See the [published Windows guide](https://github.com/Varsha-20072003/AutoWeb/blob/main/docs/start-here.md) for the verified release checksum and install, update and verification commands. The same commands are in [Notepad 1](https://aiaska.me/autoweb1) under **Main**. Check the version before updating. Keep scripts and user files outside the managed installation.
 
 ## 3. Launch Studio any day
 
@@ -54,7 +18,7 @@ Open **History → Details → Show folder**. In `report.xlsx` the Data sheet sh
 
 ## Try Copilot
 
-Choose **Copilot → Register task** and register First report as sample. Start a manual request, download the instructions and paste the exact execute object into **Review reply**. See [the Copilot guide](copilot.md) for a complete rehearsal, CSV lookup and private connector setup. Automatic return is restricted to approved summaries.
+Choose **Copilot → Register task** and register First report as sample. Start a manual request, download the instructions and paste the exact execute object into **Review reply**. See [the Copilot guide](copilot.md) for a complete rehearsal, CSV lookup and private connector setup. Teams can send approved summaries. In the private Edge pilot, returning a limited CSV needs a separate file test, a task policy and your explicit choice on the request. Leave this off for the rehearsal.
 
 From the outer folder, check Teams without sending any message.
 
@@ -66,6 +30,8 @@ cd ..
 ```
 
 ## Where to go next
+
+- [Try the Library, branches, schedules and local health checks](release-candidate.md). After updating, review Approvals and re-register any task whose version has changed.
 
 - **Notepad 1 → SQL Lab Setup** has the scenario guide. **SQL Lab Check** is for diagnostics.
 - **AutoWeb Releases 3.1** is the installer's fixed tab name in each of the three notes. It holds one part of the current release. Keep all three of those tabs intact. No copying or editing is needed.

@@ -1,4 +1,4 @@
-# AutoWeb 4.0.0-beta.3
+# AutoWeb 4.0.0-rc.1
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
@@ -6,28 +6,22 @@ Drive a locally installed Chrome or Edge browser from Python or JavaScript. One 
 
 ### Current three-note release
 
-[AutoWeb 4.0.0-beta.3 · 125 files · release commit ecc0464](https://github.com/Varsha-20072003/AutoWeb/commit/ecc0464cdfce187bc105c159c662940c22b109ae)
+See the [published Windows guide](https://github.com/Varsha-20072003/AutoWeb/blob/main/docs/start-here.md) for the verified release checksum and install, update and verification commands. The same commands are in [Notepad 1](https://aiaska.me/autoweb1) under **Main**. Check the version before updating. Keep scripts and user files outside the managed installation.
 
-**Trusted release SHA-256**
+## What's new in the release candidate
 
-```text
-adc27171a95bddc561461fdee4542a5ec933bd1db3090773f3f45e9d122fe1bf
-```
+Start with the [release walkthrough](docs/release-candidate.md). This package includes the work from betas 4–6. Windows and live private-chat qualification are still open.
 
-For an existing installation, finish running tasks and exit the runner. Use CMD in the outer folder containing `setup.py`. Run one command at a time and launch Studio only after verification succeeds.
-
-```cmd
-python setup.py update --sha256 adc27171a95bddc561461fdee4542a5ec933bd1db3090773f3f45e9d122fe1bf
-python setup.py verify --sha256 adc27171a95bddc561461fdee4542a5ec933bd1db3090773f3f45e9d122fe1bf
-AutoWeb\tools\Start-AutoWeb.bat
-```
-
-Keep your outer installer if it is version 3.1 or newer. For an older installer, replace just the outer [setup.py](https://github.com/Varsha-20072003/AutoWeb/blob/ecc0464cdfce187bc105c159c662940c22b109ae/setup.py). For a first install, follow the [installation steps](docs/start-here.md#1-update-or-install). The digest above identifies the published package at its release commit. Later documentation edits on `main` do not change that package.
+- **Studio** adds a Library, pinned tasks, reusable locations, draft recovery, nested row-count conditions and a clickable flow outline.
+- **Scheduling** can wait for multiple successful tasks and skip excluded dates. [Try the examples](docs/runner.md#scheduling-around-holidays-and-other-tasks).
+- **Large reports** can match or compare tables using a disk index. A changed reference file or folder stops the job before its actions run.
+- **SQL Lab** can run tested parallel SELECT groups separated by individually journaled CREATE stages.
+- **Copilot** can return an explicitly approved CSV projection to a verified private Edge chat. Files stay local by default. Teams supports summaries. [Review the permissions](docs/copilot.md).
 
 ## What changed in beta 3
 
 - [Copilot in Studio](docs/copilot.md) adds one-request permissions, a generated instructions document, manual JSON handoff and verified private chat pilots. Choose up to five rounds. Local jobs keep their existing approval checks.
-- **Build a SQL lookup** matches text IDs from a local CSV using a reviewed SELECT and produces a reconciled Excel workbook. Report rows remain local.
+- **Build a SQL lookup** matches text IDs from a local CSV using a reviewed SELECT and produces a reconciled Excel workbook. Report rows stay local by default.
 - [Parallel SELECT groups](docs/sql-script.md#opt-in-parallel-select-groups) require a separate compatibility test. Normal SQL scripts keep their existing order.
 - [Worker limits](docs/runner.md#working-with-saved-tasks), per-run stop controls, monthly scheduling and streaming Excel exports are available in Studio. No new packages are required.
 
@@ -41,7 +35,7 @@ Keep your outer installer if it is version 3.1 or newer. For an older installer,
 
 **Updating from beta 1** — Finish active work, exit the runner and follow [the update guide](docs/distribution.md). Review pending executable and browser actions again after updating. The beta uses the same local workspace. No new packages are required.
 
-## New in the 4.0 beta
+## Getting started with AutoWeb 4
 
 Open **tools → Start-AutoWeb.bat** in the installation and choose **Run sample**. Or run `python -m autoweb start` from the installed folder. Start with [the walkthrough](docs/runner.md). The Windows pilot and live work integrations still need verification.
 
@@ -50,7 +44,7 @@ Open **tools → Start-AutoWeb.bat** in the installation and choose **Run sample
 - Process CSV, TSV, JSON, JSONL, basic XLSX and SQLite data. Export one or all SQL SELECT results. The Copilot assistant templates prepare local handoffs.
 - Use [the AI-agent guide](docs/AGENTS.md) for the execution model, trust boundaries and release checklist. No added pip or npm packages.
 
-The beta keeps the 3.2 browser commands and the separate browser debugger. Before updating or rolling back, exit the runner from the tray or Studio Settings. Keep jobs and data outside the installation.
+AutoWeb 4 keeps the 3.2 browser commands and the separate browser debugger. Before updating or rolling back, exit the runner from the tray or Studio Settings. Keep jobs and data outside the installation.
 
 ## SQL Lab export
 

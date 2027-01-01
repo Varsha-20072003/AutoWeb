@@ -1,6 +1,5 @@
 """Durable per-user queue. Only the instance holding runner.lock may claim work."""
 from contextlib import contextmanager
-from calendar import monthrange
 from datetime import datetime, timedelta
 import hashlib
 import json
@@ -13,6 +12,7 @@ import time
 import uuid
 
 from . import inputs
+from .schedules import check_graph, due_time, next_time
 from .capacity import available, capacity, resources
 from .model import RISK, VERSION, encode, fingerprint, home, require, validate
 
@@ -49,58 +49,6 @@ def grant(job, sha, manifest=None):
 def auxiliary(db, rid):
     row = db.execute("SELECT manifest FROM secondary WHERE run=?",(rid,)).fetchone()
     return json.loads(row[0]) if row else {}
-
-
-def monthly_slot(trigger, now, offset=0):
-    local = datetime.fromtimestamp(now)
-    year, month = divmod(local.year*12 + local.month-1 + offset,12)
-    last = monthrange(year,month+1)[1]
-    day = trigger["day"]
-    hour, minute = map(int,trigger["time"].split(":"))
-    date = min(day,last) if type(day) is int else (1 if day=="first-weekday" else last)
-    slot = datetime(year,month+1,date,hour,minute)
-    if day in ("first-weekday","last-weekday"):
-        while slot.weekday()>4:
-            slot += timedelta(days=1 if date==1 else -1)
-    return slot.timestamp()
-
-
-def due_time(trigger, now, anchor):
-    if trigger["kind"]=="monthly":
-        slot = monthly_slot(trigger,now)
-        return slot if slot<=now else monthly_slot(trigger,now,-1)
-    if trigger["kind"] == "interval":
-        seconds = trigger["minutes"] * 60
-        return anchor + int((now - anchor) // seconds) * seconds
-    hour, minute = map(int, trigger["time"].split(":"))
-    local = datetime.fromtimestamp(now)
-    due = local.replace(hour=hour, minute=minute, second=0, microsecond=0, fold=0)
-    if due > local:
-        due -= timedelta(days=1)
-    days = trigger.get("days") or (range(5) if trigger["kind"]=="weekdays" else range(7))
-    while due.weekday() not in days:
-        due -= timedelta(days=1)
-    return due.timestamp()
-
-
-def next_time(trigger, now, anchor):
-    """Compute the next calendar slot without queueing or moving the cursor."""
-    kind = trigger["kind"]
-    if kind == "interval":
-        return due_time(trigger,now,anchor) + trigger["minutes"]*60
-    if kind=="monthly":
-        slot = monthly_slot(trigger,now)
-        return slot if slot>now else monthly_slot(trigger,now,1)
-    if kind not in ("daily","weekdays"):
-        return None
-    hour, minute = map(int,trigger["time"].split(":"))
-    slot = datetime.fromtimestamp(now).replace(hour=hour,minute=minute,second=0,microsecond=0,fold=0)
-    days = trigger.get("days") or (range(5) if kind=="weekdays" else range(7))
-    for _ in range(8):
-        if slot.weekday() in days and slot.timestamp() > now:
-            return slot.timestamp()
-        slot += timedelta(days=1)
-    return None
 
 
 def in_window(window, now):
@@ -187,12 +135,7 @@ class Store:
             if revision is not None:
                 require(fingerprint(known.get(ident)) == revision,
                         "Another tab changed this task. Reopen the latest version before saving.")
-            parent, visited = job, {ident}
-            while parent["trigger"]["kind"] == "after":
-                key = parent["trigger"]["job"]
-                require(key in known and key not in visited, "Missing prerequisite or circular job dependency.")
-                visited.add(key)
-                parent = known[key]
+            check_graph(job,known)
             require(not db.execute("SELECT 1 FROM runs WHERE status='running' AND job=?", (ident,)).fetchone(),
                     "Wait until this job finishes before changing it.")
             if known.get(ident) == job:
@@ -200,7 +143,10 @@ class Store:
                 return ident
             # Pending events may be picked up under a revised definition.
             # Leave completed inbox hashes reserved across edits and cleanup.
-            db.execute("UPDATE runs SET status='cancelled',finished=?,event=NULL WHERE job=? AND status IN ('queued','review')", (now, ident))
+            # Preserve request identity and retry ancestry even if a later edit restores this version.
+            db.execute("""UPDATE runs SET status='cancelled',finished=?,
+                          event=CASE WHEN event LIKE 'copilot/%' OR event LIKE 'retry/%' THEN event END
+                          WHERE job=? AND status IN ('queued','review')""", (now, ident))
             db.execute("DELETE FROM grants WHERE job=?", (ident,))
             db.execute("INSERT OR REPLACE INTO jobs(id,spec,enabled,anchor,last) VALUES(?,?,?,?,?)",
                        (ident, spec, enabled, now, now))
@@ -225,7 +171,7 @@ class Store:
             require(row, "Unknown run.")
             return dict(row,inputs=auxiliary(db,ident))
 
-    def queue(self, ident, source=None, event=None, *, expected=None, now=None, expected_sha=None, prechecked=None, expected_inputs=None):
+    def queue(self, ident, source=None, event=None, *, expected=None, now=None, expected_sha=None, prechecked=None, expected_inputs=None, dependencies=()):
         job = self.job(ident)
         if expected:
             require(job == expected, "Job changed during scheduling.")
@@ -234,6 +180,9 @@ class Store:
             with self.db() as db:
                 if db.execute("SELECT 1 FROM runs WHERE job=? AND event=?", (ident,event)).fetchone():
                     return
+        if job["trigger"]["kind"]=="after_all":
+            require(len(dependencies)==len(job["trigger"]["jobs"]) and event=="after/"+fingerprint(dependencies),
+                    "This task starts automatically after all prerequisites succeed.")
         if job["trigger"]["kind"] == "after" and not event:
             raise ValueError("Run the prerequisite first. This job starts on its success.")
         source = source or job.get("source")
@@ -267,6 +216,13 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute("SELECT * FROM jobs WHERE id=?", (ident,)).fetchone()
             require(current["enabled"] and current["spec"] == encode(job), "Job disabled or changed.")
+            for parent,task in zip(dependencies,job["trigger"].get("jobs",[]),strict=True):
+                ready = db.execute("""SELECT 1 FROM runs WHERE id=? AND job=? AND status='done'
+                            AND finished>=? AND coalesce(event,'') NOT LIKE 'copilot/%'
+                            AND NOT EXISTS(SELECT 1 FROM links WHERE parent=? AND child=?)""",
+                            (parent,task,current["anchor"],parent,ident)).fetchone()
+                if not ready:
+                    return
             approved = db.execute("SELECT 1 FROM grants WHERE approval=?", (token,)).fetchone()
             status = "review" if ops & RISK and not approved else "queued"
             if event and not event.startswith(("inbox/", "after/", "retry/")) and db.execute(
@@ -276,6 +232,8 @@ class Store:
                 (id,job,spec,event,status,priority,created,source,sha,approval) VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (rid,ident,encode(job),event,status,job.get("priority",5),now,str(source or ""),sha,token))
             if db.execute("SELECT changes()").fetchone()[0]:
+                for parent in dependencies:
+                    db.execute("INSERT INTO links VALUES(?,?)",(parent,ident))
                 if manifest:
                     db.execute("INSERT INTO secondary VALUES(?,?)",(rid,encode(manifest)))
                 return rid
@@ -373,6 +331,19 @@ class Store:
                     if handles and not self.seen.get(ident):
                         self.queue(ident,event="app/"+str(now),expected=job,now=now)
                     seen[ident] = handles
+                elif kind=="after_all":
+                    ready = []
+                    with self.db() as db:
+                        for task in t["jobs"]:
+                            result = db.execute("""SELECT id FROM runs WHERE job=? AND status='done'
+                              AND finished>=? AND coalesce(event,'') NOT LIKE 'copilot/%'
+                              AND NOT EXISTS (SELECT 1 FROM links WHERE parent=runs.id AND child=?)
+                              ORDER BY finished,rowid LIMIT 1""",(task,row["anchor"],ident)).fetchone()
+                            if not result:
+                                break
+                            ready.append(result[0])
+                    if len(ready)==len(t["jobs"]):
+                        self.queue(ident,event="after/"+fingerprint(ready),expected=job,dependencies=ready,now=now)
                 elif kind == "after":
                     with self.db() as db:
                         parents = list(db.execute("""SELECT id,output FROM runs WHERE job=? AND status='done'
@@ -410,6 +381,8 @@ class Store:
     def retry(self, ident):
         row = self.get(ident)
         require(row["status"] in ("failed","resolved","cancelled","expired"), "Resolve the outcome first.")
+        require(json.loads(row["spec"])["trigger"]["kind"]!="after_all",
+                "Check all prerequisites and let the next complete set start this job.")
         require(not (row["event"] or "").startswith("copilot/"),
                 "Start a fresh Copilot request after checking the outcome.")
         job = json.loads(row["spec"])

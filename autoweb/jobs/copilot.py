@@ -282,9 +282,23 @@ class Assistant:
                   round=s["round"] if last else s["round"]+1,
                   message="Complete. Review the local report." if last else "Ready for the next round.")
 
+    def check_connection(self,config):
+        sending = self.state["phase"]=="sending"
+        alias = self.state["used"][-1] if sending else None
+        needs_file = sending and alias in self.state["files"]
+        require(self.store.setting("chat-"+config["connector"])==config and
+                verified(self.store,config,file=needs_file), "Conversation controls changed.")
+        if sending:
+            entry = self.bindings[alias]
+            checked(self.store,entry)
+            with self.store.db() as db:
+                enabled = db.execute("SELECT enabled FROM jobs WHERE id=?",(entry["id"],)).fetchone()
+            require(enabled and enabled[0],"Task disabled before return.")
+
     def listen(self,config,stop):
         channel = None
         def current():
+            self.check_connection(config)
             return (not stop.is_set() and not self.r.closing.is_set() and
                     not self.store.setting("paused") and (os.name!="nt" or desktop.unlocked())
                     and not self.r.recording and not self.r.browser_recording
@@ -304,8 +318,6 @@ class Assistant:
             while not stop.wait(.6):
                 if not current():
                     continue
-                require(self.store.setting("chat-"+config["connector"])==config and verified(self.store,config),
-                        "Conversation controls changed.")
                 with self.r.lock:
                     phase = self.status()["phase"]
                 if phase not in ACTIVE:
@@ -394,13 +406,22 @@ class Assistant:
         elif op in ("register","forget"):
             with self.r.lock:
                 require(self.state["phase"] not in ACTIVE,"Stop the session before changing permissions.")
-                entries = catalog(self.store)
                 alias = data["alias"]
+                previous = catalog(self.store).get(alias)
+            if op=="register":
+                # Large file hashing must not block emergency stop or worker supervision.
+                entry = register(self.store,alias,data["id"],data.get("source",""),
+                                 data.get("columns"),data.get("maxRows",100))
+            with self.r.lock:
+                require(self.state["phase"] not in ACTIVE,"Stop the session before changing permissions.")
+                entries = catalog(self.store)
+                require(entries.get(alias)==previous,"Task permissions changed. Refresh and try again.")
                 if op=="forget":
                     entries.pop(alias,None)
                 else:
-                    entries[alias] = register(self.store,alias,data["id"],data.get("source",""),
-                                              data.get("columns"),data.get("maxRows",100))
+                    require(fingerprint(self.store.job(entry["id"]))==entry["revision"],
+                            "Task changed during registration. Review it again.")
+                    entries[alias] = entry
                 self.store.setting("copilotCatalog",entries)
         else:
             require(op=="status","Unknown Copilot operation.")

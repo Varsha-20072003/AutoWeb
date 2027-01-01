@@ -1,6 +1,6 @@
 # AutoWeb 4 engineering handover
 
-Start with VERSION, README and [the operating guide](runner.md). The Windows pilot is pending. This is a beta. The 3.2 browser workflow engine and same-tab SQL runner remain supported. Python 3.10+, Node.js 22.4+ and an approved local browser are the runtime requirements. No package install, hosted execution service, browser extension or elevated permissions.
+Start with VERSION, README and [the operating guide](runner.md). The Windows pilot is pending. This is a release candidate. The 3.2 browser workflow engine and same-tab SQL runner remain supported. Python 3.10+, Node.js 22.4+ and an approved local browser are the runtime requirements. No package install, hosted execution service, browser extension or elevated permissions.
 
 ## System map
 
@@ -25,10 +25,19 @@ One process owns the queue. A worker must wait for its GO line while the parent 
 ## State, recovery and trust
 
 - A job wraps a trigger, parameters, priority, timeout and ordered steps. Exported JSON contains no grants. Local SQLite state contains job versions and private settings. Protect it with the same access controls as the input data.
-- Queued jobs sort by descending priority and arrival time. A missing approval creates a review instead. Exact-revision approval covers the normalized job, primary file SHA-256, runner version, interpreter and Python version. Changes to the definition cancel queued work and invalidate existing grants. File contents are rechecked while copying. A hash identifies bytes, it does not prove that code is benign.
+- Queued jobs sort by descending priority and arrival time. A missing approval creates a review instead. Exact-revision approval covers the normalized job, primary and secondary file SHA-256 values, runner version, interpreter and Python version. Changes to the definition cancel queued work and invalidate existing grants. File contents are rechecked while copying. A hash identifies bytes, it does not prove that code is benign.
 - A run becomes running only in a serialized SQLite transaction. The runner reserves compatible resources in the same transaction as the claim. The timeline records the beginning and end of each visited step. An unconfirmed write or interrupted worker holds subsequent runs of that job until a human verifies the outcome. Other jobs can continue. A resolved run is never marked successful automatically. Verify SQL Lab history and the CREATE journal separately.
 - Job state is distinct from browser batch checkpoints. Browser project checkpoints support record-level reconciliation. SQL jobs maintain a stable file under Jobs for the effective query, site, browser and selected context. Never delete receipt files to force a repeat.
 - SQL and Python inputs must remain on approved storage. Python isolated mode still allows arbitrary actions under the user account. No credentials, MFA handling, endpoint protection exceptions, unrestricted external delivery or automatic execution of model replies. Keep approvals outside imported definitions.
+
+## Release candidate maintenance notes
+
+- Use [the release walkthrough](release-candidate.md) to rehearse changes. Keep tools/qualify.py isolated from the active workspace. Report Windows evidence separately from local headless tests.
+- jobs/inputs.py binds the secondary file set and digests to the queue record. Recheck these on retry. Copy and verify the staged bytes before any job action. jobs/large.py indexes keys on disk and supports zero-row results. Test column names, leading zeroes, type changes and duplicates.
+- jobs/returns.py verifies a result digest before projecting columns. A web file check replaces the current receipt. Keep Teams summary-only. A changed map, edited job, expired receipt or a Stop during hashing must prevent delivery. Keep the Copilot event key on cancelled rows to prevent retries outside the request.
+- jobs/library.py stores drafts, pins and locations locally. A deleted draft must reject stale saves. Preserve task revisions, HTML escaping and keyboard focus during coordinator polling. Validate conditional paths in jobs/model.py before executing in jobs/actions.py.
+- jobs/schedules.py calculates local slots and validates dependency graphs. Store.tick finds a complete set of successes. Store.queue rechecks those runs and links them to the dependent task under the same write transaction. Never promote chat runs into scheduled actions.
+- tests/test_candidate.py covers these boundaries. Run the dashboard and SQL fixtures alongside it. Extend both the code and no-code paths when adding options.
 
 ## Beta 3 maintenance notes
 
@@ -61,4 +70,4 @@ The live notepads should contain one verified release and current instructions. 
 
 ## Roadmap and release gate
 
-Before stable, run the Windows matrix in the operating guide and a 24-hour soak, verify memory and cold-start targets, and confirm the supported Copilot UI on an approved test account. Test alternative DPI, window positions, sleep, sign-in and endpoint policies. Prioritize verified native adapters over expanding coordinate replay. The next connectors need app-specific destination identity and receipt fixtures. Keep the local packet fallback available. Full-fidelity Excel formatting, arbitrary Python-to-visual conversion, background recording of keyboard input and unattended login are outside this beta.
+Before stable, run the Windows matrix in the operating guide and a 24-hour soak, verify memory and cold-start targets, and confirm the supported Copilot UI on an approved test account. Test alternative DPI, window positions, sleep, sign-in and endpoint policies. Prioritize verified native adapters over expanding coordinate replay. The next connectors need app-specific destination identity and receipt fixtures. Keep the local packet fallback available. Full-fidelity Excel formatting, arbitrary Python-to-visual conversion, background recording of keyboard input and unattended login are outside this release.

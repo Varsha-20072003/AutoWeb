@@ -52,6 +52,19 @@ class Release(unittest.TestCase):
     def browser_name(self):
         return os.environ.get("AUTOWEB_BROWSER","edge" if os.name=="nt" else "chromium")
 
+    def test_registration_rejects_changes_during_hashing(self):
+        source = self.root/"test.csv"
+        source.write_text("category\nexample\n")
+        job = Job("Report",source=source).step("read").step("export",name="out.csv")
+        self.store.save(job.spec)
+        digest = copilot.digest
+        def changed(path):
+            self.store.save(Job("Report").step("sample").spec)
+            return digest(path)
+        with patch.object(copilot,"digest",side_effect=changed), self.assertRaisesRegex(ValueError,"Task changed"):
+            self.c.dispatch(dict(op="register",alias="fresh",id="report"))
+        self.assertNotIn("fresh",copilot.catalog(self.store))
+
     def test_projection_is_scoped_and_tamper_evident(self):
         self.register(columns="region")
         with self.assertRaises(ValueError):
@@ -81,6 +94,37 @@ class Release(unittest.TestCase):
         self.c.stop()
         with self.assertRaisesRegex(ValueError,"fresh Copilot"):
             self.store.retry(rid)
+
+    def test_edit_then_restore_does_not_turn_chat_into_local_retry(self):
+        job = self.register()
+        rid = self.request()
+        self.store.save(Job("Report").step("sample").spec)
+        self.store.save(job.spec)
+        self.assertEqual(self.store.get(rid)["status"],"cancelled")
+        with self.assertRaisesRegex(ValueError,"fresh Copilot"):
+            self.store.retry(rid)
+
+    def test_return_rechecks_file_receipt_and_current_job(self):
+        self.register(columns="region")
+        config = {"connector":"web"}
+        self.store.setting("chat-web",config)
+        receipt = dict(at=time.time(),pin=copilot.fingerprint([copilot.VERSION,config]))
+        self.store.setting("chatReceipt-web",receipt)
+        self.c.bindings = copilot.catalog(self.store)
+        self.c.state = dict(phase="sending",files=["report"],used=["report"])
+        try:
+            with self.assertRaisesRegex(ValueError,"controls changed"):
+                self.c.check_connection(config)
+            self.store.setting("chatReceipt-web",dict(receipt,file=True))
+            self.c.check_connection(config)
+            self.store.enable("report",False)
+            with self.assertRaisesRegex(ValueError,"disabled"):
+                self.c.check_connection(config)
+            self.store.save(Job("Report").step("sample").spec)
+            with self.assertRaisesRegex(ValueError,"registered task"):
+                self.c.check_connection(config)
+        finally:
+            self.c.state = dict(phase="idle")
 
     def test_synthetic_attachment_and_destination(self):
         class Local(BaseHTTPRequestHandler):
@@ -153,6 +197,19 @@ class Release(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"Secondary inputs changed"):
             self.store.retry(rid)
 
+    def test_empty_inner_join_keeps_headers_and_changes_checks_types(self):
+        src, ref = self.root/"one.csv",self.root/"two.csv"
+        ref.write_text("id,value\n2,ref\n")
+        for n,data in enumerate(("id,value\n1,source\n","id,value\n")):
+            src.write_text(data)
+            run = self.run_job(Job(f"Empty {n}",source=src).match(ref,"id","out.csv","inner"))
+            self.assertEqual(Path(run["output"]).read_text(),"id,value,match.value\n")
+        src, ref = self.root/"one.jsonl",self.root/"two.jsonl"
+        src.write_text('{"id":1,"value":true}\n')
+        ref.write_text('{"id":1,"value":1}\n')
+        run = self.run_job(Job("Types",source=src).match(ref,"id","out.csv","changes"))
+        self.assertEqual(list(iter_data(run["output"])),[{"id":"1","change":"changed"}])
+
     def test_combined_folder_snapshot(self):
         folder = self.root/"group"
         folder.mkdir()
@@ -218,6 +275,7 @@ class Release(unittest.TestCase):
 
     def test_real_studio_recovery_favorites_and_locations(self):
         self.register()
+        self.store.save(Job("Check").step("sample").spec)
         src = self.root/"example.csv"
         src.write_text("id\n1\n")
         self.studio.library.dispatch(dict(op="place",kind="file",id="example",value=str(src)))
@@ -231,9 +289,10 @@ class Release(unittest.TestCase):
             page.goto(url+"/#example")
             click = lambda css: page.locator(css).click()
             click("nav [data-id=Automations]")
-            click("[data-cmd=lib-favorite]")
+            page.wait_for("nav [data-id=Automations][aria-current=page]")
+            click("[data-cmd=lib-favorite][data-id=report]")
             page.wait_until({"text":"Unpin"})
-            click("[data-cmd=edit]")
+            click("[data-cmd=edit][data-id=report]")
             page.locator('[data-place=source]').select("example")
             self.assertEqual(page.locator('[data-path=source]').value(),str(src))
             click("[data-id=if_rows]")
@@ -250,4 +309,57 @@ class Release(unittest.TestCase):
             page.wait_for("[data-path=name]")
             self.assertEqual(page.locator("[data-path=id]").value(),"")
             self.assertEqual(page.locator("[data-step]").count(),5)
+            page.locator('[data-path="trigger.kind"]').select("monthly")
+            page.locator('[data-path="trigger.holidays"]').fill("2027-01-01, 2027-05-01")
+            page.locator('[data-path="trigger.kind"]').select("after_all")
+            click("[data-parent=report]")
+            click("[data-parent=check]")
+            self.assertEqual(page.locator("[data-parent]:checked").count(),2)
             self.assertEqual(self.store.state()["runs"],[])
+
+    def test_multi_prerequisites_claim_once_and_reject_cycle(self):
+        for id in ("a","b","c"):
+            self.store.save(Job(id).step("sample").spec)
+        d = Job("daily").after_all("a","b").step("sample")
+        self.store.save(d.spec)
+        self.store.save(Job("final").after_all("daily","a","c").step("sample").spec)
+        with self.assertRaisesRegex(ValueError,"circular"):
+            self.store.save(Job("a").trigger("after",job="final").step("sample").spec)
+        with self.assertRaisesRegex(ValueError,"prerequisites"):
+            self.store.queue("daily")
+        def run(ident):
+            rid = self.store.queue(ident)
+            self.assertEqual(rid,self.store.claim())
+            execute(self.store,rid)
+        run("a")
+        run("a")
+        self.store.tick()
+        self.assertIsNone(self.store.claim())
+        run("b")
+        checks = [threading.Thread(target=self.store.tick) for _ in range(3)]
+        for thread in checks:
+            thread.start()
+        for thread in checks:
+            thread.join()
+        rid = self.store.claim()
+        self.assertEqual(self.store.get(rid)["job"],"daily")
+        execute(self.store,rid)
+        self.store.tick()
+        self.assertIsNone(self.store.claim())
+        run("c")
+        self.store.tick()
+        self.assertEqual(self.store.get(self.store.claim())["job"],"final")
+
+    def test_calendar_exclusions(self):
+        from datetime import datetime
+        from autoweb.jobs.schedules import next_time,due_time
+        trigger = Job("Dates").trigger("monthly",time="09:00",day="first-weekday",
+                    holidays=["2024-03-01","2024-03-04"]).step("sample").spec
+        validate(trigger)
+        first = datetime(2024,3,1).timestamp()
+        now = datetime(2024,3,5,9).timestamp()
+        self.assertEqual(next_time(trigger["trigger"],first,first),now)
+        self.assertEqual(due_time(trigger["trigger"],now,first),now)
+        trigger["trigger"]["holidays"] = ["2024-02-30"]
+        with self.assertRaises(ValueError):
+            validate(trigger)

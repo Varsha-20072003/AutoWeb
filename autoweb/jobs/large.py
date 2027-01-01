@@ -51,7 +51,7 @@ def rows(db, source, step, counts):
             other = json.loads(found[0]) if found else None
             counts["matched" if found else "missing"] += 1
             if mode=="changes":
-                if other==row:
+                if found and found[0]==encode(row):
                     continue
                 row = {"id":row[key],"change":"changed" if found else "added"}
             elif mode=="missing":
@@ -73,6 +73,24 @@ def rows(db, source, step, counts):
     require(counts["rows"]==step.get("expected",counts["rows"]), "Unexpected number of report rows.")
 
 
+def empty_columns(source,step):
+    """Retain the join schema when a delimited output contains no records."""
+    if step.get("mode")=="changes":
+        return ["id","change"]
+    path = Path(source)
+    if path.suffix.lower()==".jsonl":
+        names = list(next(iter_data(path),{}))
+    else:
+        with path.open(encoding="utf-8-sig",newline="") as file:
+            reader = csv.reader(file,strict=True,delimiter="\t" if path.suffix.lower()==".tsv" else ",")
+            names = next((r for r in reader if r),[])
+    if names and step.get("mode","left") in ("inner","left"):
+        names.extend("match."+k for k in next(iter_data(step["file"])) if k!=step["key"])
+    headers = [csv_cell(n) for n in names]
+    require(len(set(headers))==len(headers), "A match column would be overwritten.")
+    return headers
+
+
 def process(source, step, output):
     counts = dict(input=0,rows=0,matched=0,missing=0)
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
@@ -89,10 +107,10 @@ def process(source, step, output):
                 if output.suffix.lower()==".xlsx":
                     write_workbook(output,{"Summary":[counts]})
                 elif output.suffix.lower() in (".csv",".tsv"):
-                    names = ["id","change"] if step.get("mode")=="changes" else list(next(iter_data(source),{}))
+                    names = empty_columns(source,step)
                     with output.open("x",encoding="utf-8",newline="") as file:
                         if names:
-                            csv.writer(file,delimiter="\t" if output.suffix.lower()==".tsv" else ",").writerow([csv_cell(n) for n in names])
+                            csv.writer(file,delimiter="\t" if output.suffix.lower()==".tsv" else ",").writerow(names)
                 else:
                     output.touch(exist_ok=False)
                 return counts

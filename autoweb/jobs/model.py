@@ -1,4 +1,5 @@
 """The shared job contract. A definition carries no execution grants."""
+from datetime import date
 import hashlib
 import json
 import os
@@ -8,7 +9,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = (ROOT / "VERSION").read_text().strip()
-TRIGGERS = ("manual", "watch", "interval", "daily", "weekdays", "monthly", "startup", "after", "application")
+TRIGGERS = ("manual", "watch", "interval", "daily", "weekdays", "monthly", "startup", "after", "after_all", "application")
 BROWSERS = ("edge", "chrome", "chromium")
 LIMITS = (10, 100, 1000, 10000, 100000, 1000000, 2000000)
 DESKTOP = ("launch", "focus", "wait", "move", "minimize", "maximize", "restore", "close",
@@ -127,7 +128,14 @@ def _validate(job):
     kind = t["kind"]
     options = {"watch":{"folder","pattern"}, "interval":{"minutes","catchup"},
                "daily":{"time","catchup","days"}, "weekdays":{"time","catchup","days"},
-               "monthly":{"time","catchup","day"},"after":{"job"}, "application":{"app"}}
+               "monthly":{"time","catchup","day"},"after":{"job"},"after_all":{"jobs"}, "application":{"app"}}
+    if kind in ("daily","weekdays","monthly"):
+        options[kind].add("holidays")
+    if kind=="after_all":
+        parents = t.get("jobs")
+        require(isinstance(parents,list) and 2<=len(parents)<=20 and all(isinstance(x,str) and x for x in parents)
+                and len(set(parents))==len(parents) and job["id"] not in parents,
+                "Choose 2 to 20 distinct prerequisite tasks.")
     require(set(t) <= {"kind","window"} | options.get(kind,set()), "Unexpected trigger setting.")
     require(type(t.get("catchup",True)) is bool, "Catch-up requires a checkbox or JSON boolean.")
     if kind=="monthly":
@@ -135,6 +143,16 @@ def _validate(job):
                 "Use a day of month or choose first-weekday, last-weekday or last.")
     if kind in ("daily", "weekdays", "monthly"):
         require(re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", t.get("time", "")), "Use a local time in HH:MM.")
+    if "holidays" in t:
+        closed = t["holidays"]
+        require(isinstance(closed,list) and len(closed)<=366 and all(
+            isinstance(v,str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}",v) for v in closed),
+            "Use up to 366 excluded dates in YYYY-MM-DD format.")
+        try:
+            for value in closed:
+                date.fromisoformat(value)
+        except ValueError:
+            raise ValueError("Check the excluded calendar dates.") from None
     if "days" in t:
         require(isinstance(t["days"],list) and t["days"] and all(integer(d,0,6) for d in t["days"]), "Choose weekdays 0 to 6.")
     if kind == "watch":
@@ -325,6 +343,9 @@ class Job:
     def trigger(self, kind, **options):
         self.spec["trigger"] = dict(kind=kind, **options)
         return self
+
+    def after_all(self, *jobs):
+        return self.trigger("after_all",jobs=list(jobs))
 
     def watch_folder(self, folder, pattern="*.csv"):
         return self.trigger("watch", folder=str(folder), pattern=pattern)
