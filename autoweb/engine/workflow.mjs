@@ -33,6 +33,7 @@ export class Machine {
     this.total=0;
     this.duration=0;
     this.failed=0;
+    this.repairs=[];
     this.configure(flow);
   }
 
@@ -85,15 +86,21 @@ export class Machine {
     let chosen;
     await this.page.until(async()=>{
       if (await primary.count()) {chosen=primary; return true;}
+      let alternate;
       for (const css of step.fallbacks) {
         const candidate=this.page.locator(css);
         const n=await candidate.count();
         check(n<=1,'Locator','Ambiguous alternative selector');
         if (n===1) {
           check(!writes.has(step.action),'Review','Review the fallback before performing a write');
-          chosen=candidate;
-          return true;
+          check(!alternate,'Locator','Multiple alternative selectors matched. Review the field.');
+          alternate={candidate,css};
         }
+      }
+      if (alternate) {
+        chosen=alternate.candidate;
+        this.repairs.push({step:this.index+1,alternative:step.fallbacks.indexOf(alternate.css)+1});
+        return true;
       }
       return false;
     },step.timeout);
@@ -203,7 +210,7 @@ export class Machine {
   }
 
   stats() {
-    return {total:this.total,failed:this.failed,ms:this.duration,timeline:this.timeline.slice(),
+    return {repairs:this.repairs.slice(),total:this.total,failed:this.failed,ms:this.duration,timeline:this.timeline.slice(),
       network:[...this.tabs.values()].flatMap(p=>p.networkHistory?.() ?? []).slice(-200)};
   }
 

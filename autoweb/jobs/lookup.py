@@ -75,7 +75,7 @@ def lookup(step, source, folder, submitted):
                 path = Path(tmp)/"lookup.sql"
                 path.write_bytes(text.encode("utf-8"))
                 submitted()
-                files = run_script(path,1000,Path(tmp)/"part.csv",each=True,expected_steps=checked,parallel=width,
+                files = run_script(path,1000,Path(tmp)/"part.csv",each=True,silent=step.get("_silent",False),expected_steps=checked,parallel=width,
                                    expected_hash=hashlib.sha256(text.encode()).hexdigest(),
                                    url=step["url"],browser=step.get("browser","edge"),
                                    context={k:step[k] for k in ("database","catalog","schema")})

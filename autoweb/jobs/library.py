@@ -75,7 +75,7 @@ class Library:
                 require(integer(seq,1,2**31-1),"Invalid draft order.")
                 if row and (not row["data"] or seq<=row["sequence"]):
                     return False
-                require(isinstance(job,dict) and job.get("version")==1 and isinstance(job.get("name"),str)
+                require(isinstance(job,dict) and job.get("version") in (1,2) and isinstance(job.get("name"),str)
                         and isinstance(job.get("steps"),list) and len(job["steps"])<=200
                         and all(isinstance(s,dict) and s.get("op") in ACTIONS for s in job["steps"])
                         and job.get("trigger",{}).get("kind") in TRIGGERS, "Check the task draft.")

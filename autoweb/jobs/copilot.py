@@ -9,7 +9,7 @@ import secrets
 import threading
 import time
 
-from . import chat, desktop, returns
+from . import chat, desktop, returns, designer
 from .model import VERSION, encode, fingerprint, home, integer, require
 from .store import Store, digest, regular
 
@@ -110,6 +110,7 @@ class Assistant:
         self.cancelled = threading.Event()
         self.thread = None
         self.inflight = False
+        self.relay=False
         with self.store.db() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS conversations(
                        request TEXT PRIMARY KEY, updated REAL, state TEXT)""")
@@ -132,7 +133,7 @@ class Assistant:
 
     @property
     def live(self):
-        return self.state["phase"] in ACTIVE and self.state["connector"]!="manual"
+        return self.relay or self.state["phase"] in ACTIVE and self.state["connector"]!="manual"
 
     def status(self):
         with self.r.lock:
@@ -145,7 +146,9 @@ class Assistant:
                         tested=[c["connector"] for c in configs if c and verified(self.store,c)],
                         fileTested=bool(configs[1] and verified(self.store,configs[1],file=True)),
                         configured=[k for k in ("teams","web") if self.store.setting("chat-"+k)],
-                        instructions=instruction(self.state) if self.state.get("tasks") else "")
+                        proposals=designer.pending(self.store),
+                        instructions=designer.guide(self.store,self.state["request"]) if self.state.get("design")
+                        else instruction(self.state) if self.state.get("tasks") else "")
 
     def stop(self):
         with self.r.lock:
@@ -159,7 +162,7 @@ class Assistant:
 
     def start(self, options):
         with self.r.lock:
-            require(self.state["phase"] not in ACTIVE and not (self.thread and self.thread.is_alive()),
+            require(not self.relay and self.state["phase"] not in ACTIVE and not (self.thread and self.thread.is_alive()),
                     "Stop the current session and wait for its connector to close.")
             require(not self.store.setting("paused") and not self.r.recording and not self.r.browser_recording,
                     "Resume the runner and finish recording first.")
@@ -168,6 +171,22 @@ class Assistant:
             workspace = options.get("workspace","default")
             require(connector in ("teams","web","manual") and integer(maximum,1,5)
                     and re.fullmatch(ALIAS,workspace), "Choose a workspace, a connector and 1–5 rounds.")
+            if options.get("op")=="design":
+                require(connector in ("teams","manual"),"Choose Teams or manual import for drafts.")
+                config=self.store.setting("chat-teams")
+                if connector=="teams":
+                    require(config and verified(self.store,config) and not any(w.desktop for w in self.r.workers.values()),
+                            "Verify the selected private Teams chat and finish desktop jobs first.")
+                request=designer.begin(self.store,options.get("aliases",[]),options.get("repair"))
+                self.cancelled=threading.Event()
+                self.state=dict(request=request,design=True,workspace=workspace,connector=connector,maximum=1,
+                    round=1,tasks={},files=[],used=[],receipts=[],summary=False,packet="",rid="",
+                    phase="connecting" if connector=="teams" else "waiting",message="Waiting for a proposal. No execution.")
+                self.save()
+                if connector=="teams":
+                    self.thread=threading.Thread(target=self.listen,args=(config,self.cancelled),daemon=True)
+                    self.thread.start()
+                return self.status()
             aliases = options.get("tasks")
             entries = catalog(self.store)
             require(isinstance(aliases,list) and 1<=len(aliases)<=20 and len(set(aliases))==len(aliases)
@@ -213,6 +232,10 @@ class Assistant:
             require(s["phase"]=="waiting" and not self.cancelled.is_set() and not self.store.setting("paused")
                     and (s["connector"]!="manual")==automatic,
                     "This session is not waiting for input from this connector.")
+            if s.get("design"):
+                designer.receive(self.store,s["request"],obj)
+                self.save(phase="finished",message="Proposal received. Review the draft before testing.")
+                return
             if obj==envelope(s["request"],s["round"]) and type(obj["round"]) is int:
                 self.save(phase="finished",message="Copilot finished this request.")
                 return
@@ -391,14 +414,19 @@ class Assistant:
                 if op=="configure":
                     chat.validate_map(config)
                     require(config["connector"]==kind,"Choose the correct connector.")
+                if kind=="teams":
+                    with self.store.db() as db:
+                        db.execute("DELETE FROM routes")
                 self.store.setting("chatReceipt-"+kind,{})
                 self.store.setting("chat-"+kind,config)
                 return self.status()
         if op=="check":
             require(not self.live,"Finish the current live session before running another check.")
             return check(self.store,data.get("connector","teams"))
-        if op=="start":
+        if op in ("start","design"):
             return self.start(data)
+        if op in ("adopt","discard","preview"):
+            return designer.dispatch(self.store,data)
         if op=="stop":
             self.stop()
         elif op=="submit":
@@ -502,6 +530,9 @@ class CopilotSession:
     def __init__(self, connector="teams", workspace="default", max_rounds=5, *, tasks=None, summary=False, files=None):
         self.options = dict(connector=connector,workspace=workspace,maximum=max_rounds,tasks=tasks,summary=summary,files=files)
 
+    def design(self,aliases=()):
+        return api("design",connector=self.options["connector"],aliases=list(aliases))
+
     def connect(self):
         status = api("status")
         require(self.options["connector"]=="manual" or self.options["connector"] in status["configured"],
@@ -524,6 +555,9 @@ class CopilotSession:
 def main(argv):
     parser = argparse.ArgumentParser(prog="python -m autoweb copilot",description="Private, locally approved Copilot workflows")
     sub = parser.add_subparsers(dest="op",required=True)
+    design=sub.add_parser("design")
+    design.add_argument("--connector",choices=("manual","teams"),default="manual")
+    design.add_argument("--aliases",nargs="*",default=[])
     sub.add_parser("status")
     sub.add_parser("stop")
     setup = sub.add_parser("setup")
@@ -577,7 +611,7 @@ def main(argv):
             require(path.suffix.lower()==".json" and path.stat().st_size<=16384,"Choose a response JSON file up to 16 KiB.")
             args["response"] = path.read_text(encoding="utf-8-sig")
         result = api(op,**args)
-        if op=="start":
+        if op in ("start","design"):
             path = home()/("request-"+result["request"])
             path.mkdir(mode=0o700)
             (path/DOC).write_text(result["instructions"],encoding="utf-8")

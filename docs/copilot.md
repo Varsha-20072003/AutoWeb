@@ -1,5 +1,7 @@
 # Copilot in AutoWeb Studio
 
+For guided creation, background execution, missed runs and safe draft reviews, use the [5.0 everyday guide](everyday.md). Share the [designer master guide](Copilot-Designer.md) with the matching session instructions when requesting a new workflow. The existing registered-task protocol is separate.
+
 Use an approved private Copilot conversation to choose among tasks saved on this PC. No model API, key, extension, pip package or PowerShell process is involved. Start with manual handoff. The Teams and Edge connectors are pilots. Studio’s **Connect a chat** form can store a private mapping and revoke it later. They need locally verified controls, a working sign-in and organizational permission. An enterprise label alone does not establish permission to share anything.
 
 ## Try a report without connecting any account

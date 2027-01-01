@@ -13,9 +13,12 @@ TRIGGERS = ("manual", "watch", "interval", "daily", "weekdays", "monthly", "star
 BROWSERS = ("edge", "chrome", "chromium")
 LIMITS = (10, 100, 1000, 10000, 100000, 1000000, 2000000)
 DESKTOP = ("launch", "focus", "wait", "move", "minimize", "maximize", "restore", "close",
-           "invoke", "fill", "click", "double", "drag", "scroll", "shortcut", "copy", "paste")
+           "excelRefresh", "invoke", "fill", "click", "double", "drag", "scroll", "shortcut", "copy", "paste")
 # Field names drive both the visual editor and the machine-readable action guide.
 ACTIONS = {
+    "quality": ("Check numeric columns, dates and totals", "numbers date total equals"),
+    "workbook": ("Create a formatted Excel chart and total", "column key name"),
+    "mail": ("Prepare an unsent email draft", "subject message"),
     "match": ("Match large tables on disk", "file key mode name required expected"),
     "stream": ("Stream and validate a large table", "name required key expected"),
     "sample": ("Load three sample rows", ""),
@@ -115,11 +118,11 @@ def validate(job):
 
 
 def _validate(job):
-    require(isinstance(job, dict) and type(job.get("version")) is int and job["version"] == 1, "Expected a version 1 job.")
+    require(isinstance(job, dict) and type(job.get("version")) is int and job["version"] in (1,2), "Expected a version 1 or 2 job.")
     require(not {"enabled","error","grants","approval"} & set(job), "Keep runtime state outside job definitions.")
     require(isinstance(job.get("name"), str) and 1 <= len(job["name"].strip()) <= 100
             and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", job.get("id", "")), "Choose a job name and short ID.")
-    require(set(job) <= {"name","id","version","trigger","steps","source","priority","expires","timeout"},
+    require(set(job) - ({"policy"} if job["version"]==2 else set()) <= {"name","id","version","trigger","steps","source","priority","expires","timeout"},
             "Unknown job option. Check the task fields.")
     t = job.get("trigger", {})
     require(isinstance(t, dict) and t.get("kind") in TRIGGERS, "Choose a trigger.")
@@ -189,6 +192,20 @@ def _validate(job):
         if "profile" in s:
             require(isinstance(s["profile"], str) and re.fullmatch(r"jobs(?:-[a-z0-9_-]{1,40})?",s["profile"]),
                     "Use jobs or a dedicated jobs- profile name.")
+        if op=="quality":
+            require(all(isinstance(s[k],str) and s[k].strip() for k in ("numbers","date","total") if k in s),
+                    "Enter column names for report checks.")
+            require(s.get("numbers") or s.get("date") or s.get("total"),"Choose a numeric, date or total column.")
+            require(not s.get("total") or "equals" in s,"Supply the expected total.")
+        if op=="workbook":
+            name=filename(s.get("name")).casefold()
+            require(name.endswith(".xlsx") and name not in outputs and s.get("key") and s.get("column")
+                    and s["key"]!=s["column"],"Choose distinct label and amount columns and an Excel filename.")
+            outputs.add(name)
+            readable=True
+        if op=="mail":
+            require(isinstance(s.get("subject"),str) and s["subject"].strip() and
+                    "\n" not in s["subject"] and "\r" not in s["subject"],"Use a single subject line.")
         if op=="read":
             require(readable, "Choose an input file or a preceding table download or export.")
         if op in ("stream", "match", "sql", "python", "copy", "archive"):
@@ -274,6 +291,8 @@ def _validate(job):
         if op == "desktop":
             require(s.get("action") in DESKTOP and PureWindowsPath(s.get("app", "")).is_absolute() and
                     (s["action"] == "launch" or s.get("title")), "Choose the application and exact window title.")
+            if s["action"]=="excelRefresh":
+                require(PureWindowsPath(s["app"]).name.lower()=="excel.exe","Choose the Excel window to refresh.")
             if s["action"]=="move":
                 require(all(integer(s.get(k),-100000,100000) for k in ("x","y"))
                         and all(integer(s.get(k),1) for k in ("width","height")), "Specify the window position and size.")
@@ -316,12 +335,15 @@ def _validate(job):
             require(isinstance(s.get("folder"),str) and s["folder"].strip() and "**" not in s.get("pattern","") and re.fullmatch(r"[\w.*? -]+", s.get("pattern", "")), "Choose a folder and pattern.")
         if "browser" in s:
             require(s["browser"] in BROWSERS, "Choose an installed browser.")
+    if job["version"]==2:
+        from .everyday import validate as validate_policies
+        validate_policies(job)
     require(not branches,"Add End condition to close every open branch.")
     return job
 
 
 def describe():
-    return dict(version=VERSION, jobVersion=1, triggers=TRIGGERS, limits=LIMITS, desktop=DESKTOP,
+    return dict(version=VERSION, jobVersion=2, triggers=TRIGGERS, limits=LIMITS, desktop=DESKTOP,
                 actions={k: dict(label=v[0], fields=v[1].split(), review=k in RISK) for k,v in ACTIONS.items()})
 
 
@@ -343,6 +365,20 @@ class Job:
     def trigger(self, kind, **options):
         self.spec["trigger"] = dict(kind=kind, **options)
         return self
+
+    def policies(self, **options):
+        self.spec["version"] = 2
+        self.spec.setdefault("policy",{}).update(options)
+        return self
+
+    def test_run(self, source=None):
+        from .store import Store
+        store = Store()
+        return store.queue(self.spec["id"],source,expected=store.prepare(self.spec),trial=True)
+
+    def activate(self):
+        from .store import Store
+        return Store().enable(self.spec["id"],True)
 
     def after_all(self, *jobs):
         return self.trigger("after_all",jobs=list(jobs))

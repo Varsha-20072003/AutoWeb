@@ -295,7 +295,7 @@ def test_parallel(url, browser="edge", width=3, timeout=90):
 
 
 def run_script(path, limit=10, output=None, *, url=None, browser="edge", allow_create=False,
-               timeout=900, plan=False, completed=(), retry=None, each=False, context=None, expected_steps=None, parallel=1, expected_hash=None):
+               timeout=900, plan=False, completed=(), retry=None, each=False, context=None, expected_steps=None, parallel=1, expected_hash=None, silent=False):
     """Run ordered stages in the dedicated browser profile. Export the final SELECT or all SELECTs with each=True."""
     path = Path(path).resolve()
     if path.stat().st_size>512*1024+3:
@@ -351,7 +351,7 @@ def run_script(path, limit=10, output=None, *, url=None, browser="edge", allow_c
         if not todo:
             print("All stages are complete.")
             return
-        job = dict(steps=todo, limit=limit, url=url, browser=browser, reuse=True, yes=True,
+        job = dict(steps=todo, silent=silent is True, limit=limit, url=url, browser=browser, reuse=True, yes=True,
                    prepare=False, timeout=timeout*1000, noExport=no_export, each=each, context=context or {})
         if groups:
             verified_width(url,browser,parallel)

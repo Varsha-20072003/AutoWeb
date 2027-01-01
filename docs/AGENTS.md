@@ -1,12 +1,12 @@
-# AutoWeb 4 engineering handover
+# AutoWeb 5 engineering handover
 
-Start with VERSION, README and [the operating guide](runner.md). The Windows pilot is pending. This is a release candidate. The 3.2 browser workflow engine and same-tab SQL runner remain supported. Python 3.10+, Node.js 22.4+ and an approved local browser are the runtime requirements. No package install, hosted execution service, browser extension or elevated permissions.
+Start with VERSION, README and [the operating guide](runner.md). The Windows pilot is pending. This is a preview. Read [Everyday setup and recovery](everyday.md) first. The 3.2 browser workflow engine and same-tab SQL runner remain supported. Python 3.10+, Node.js 22.4+ and an approved local browser are the runtime requirements. No package install, hosted execution service, browser extension or elevated permissions.
 
 ## System map
 
 | Component | Responsibility |
 | --- | --- |
-| autoweb/jobs/model.py | Version 1 job validation, action descriptions, offline preview and Python Job builder |
+| autoweb/jobs/model.py | Version 1 and 2 job validation, action descriptions, offline preview and Python Job builder |
 | autoweb/jobs/store.py | SQLite queue, reviewed revisions, inbox stability, calendar logic, transitions, retention |
 | autoweb/jobs/runner.py | Workspace lock, child process supervision, pause and stop, CLI dispatch |
 | autoweb/jobs/actions.py | Executes a single snapshot and writes receipts. Use synthetic data in unit tests |
@@ -30,6 +30,14 @@ One process owns the queue. A worker must wait for its GO line while the parent 
 - Job state is distinct from browser batch checkpoints. Browser project checkpoints support record-level reconciliation. SQL jobs maintain a stable file under Jobs for the effective query, site, browser and selected context. Never delete receipt files to force a repeat.
 - SQL and Python inputs must remain on approved storage. Python isolated mode still allows arbitrary actions under the user account. No credentials, MFA handling, endpoint protection exceptions, unrestricted external delivery or automatic execution of model replies. Keep approvals outside imported definitions.
 
+## Preview maintenance notes
+
+- Test the public and Studio paths together. The guided builder uses version 2 policies. Version 1 jobs keep existing activation behavior. Store.save disables changed version 2 jobs. Store.enable checks a local trial receipt before activation. Never import grants, quiet-hour overrides or chat permissions from a draft.
+- jobs/everyday.py owns the occurrence ledger, ordered CSV schema and step grants. The most recent schedule can replace unstarted automatic slots. A manual recovery and a previously submitted action must be preserved. Keep retries tied to the original day.
+- jobs/laptop.py gates connectivity, lock state, interactive start and resource pressure. Never fall back to a visible browser for a silent run. Keep managed extensions, sign-in and desktop safeguards intact. Rehearse Edge on Windows and run tools/qualify.py for 24 hours before a stable tag.
+- jobs/designer.py receives scoped alias-only proposals. Only explicit adoption can store a reviewed script or inert local draft. Keep automatic execution limited to registered tasks. jobs/feedback.py sends fixed counts and status to a verified, explicitly linked private chat. An unconfirmed send cannot be replayed.
+- jobs/quality.py isolates unusual reports before downstream actions. jobs/vault.py exports selected task metadata, never grants or input files. Restore to a new draft. Run tests/test_everyday.py alongside the complete validation suite.
+
 ## Release candidate maintenance notes
 
 - Use [the release walkthrough](release-candidate.md) to rehearse changes. Keep tools/qualify.py isolated from the active workspace. Report Windows evidence separately from local headless tests.
@@ -41,7 +49,7 @@ One process owns the queue. A worker must wait for its GO line while the parent 
 
 ## Beta 3 maintenance notes
 
-- Read [the private chat guide](copilot.md). The Studio API and CopilotSession use jobs/copilot.py. The catalog maps public aliases to immutable local manual tasks. Never build a Job from a model response. Only an exact request, round and catalog entry can call Store.queue. A changed export name, SELECT, CSV byte or task version requires review. Never remove the original risk checks or start dependent jobs from chat.
+- Read [the private chat guide](copilot.md). The Studio API and CopilotSession use jobs/copilot.py. The catalog maps public aliases to immutable local manual tasks. Keep execution envelopes separate from designer proposals. Never queue a model reply as a new task. Only an exact request, round and catalog entry can call Store.queue. A changed export name, SELECT, CSV byte or task version requires review. Never remove the original risk checks or start dependent jobs from chat.
 - jobs/chat.py handles Windows UI Automation and the approved web fallback. Each connector needs a synthetic, pinned test and a verified return before automatic use. Preserve the explicit user opt-in to send, empty draft check, exact account, private thread, unique visible roles, stable completed message and receipt. Do not log raw chat text or serialize a control map into a shareable prompt.
 - A worker run has a unique conversation event key. conversations stores only the latest state per request, task aliases and run receipts. A pending send becomes uncertain at restart. Never turn an interrupted conversation into a retry. The local launcher owns the connector thread. Keep Windows and browser calls outside the runner lock.
 - jobs/capacity.py computes exclusive and shared resources. Keep the same-job, browser profile, SQL controller and desktop protections. Job classes and the total cap are independent. Tests in test_copilot.py exercise worker isolation and cancellation. A future executor must declare its resource keys before it is exposed.

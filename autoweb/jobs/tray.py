@@ -46,6 +46,10 @@ def tray(runner):
     setter = getattr(user,"SetWindowLongPtrW",user.SetWindowLongW)
     setter.restype = ptr
     created = user.RegisterWindowMessageW("TaskbarCreated")
+    import time
+    from .console import notice
+    boot=time.time()-3
+    next_notice=0
     actions = ("open","run","pause","resume","stop","exit")
 
     @c.WINFUNCTYPE(result,w.HWND,w.UINT,word,result)
@@ -56,8 +60,8 @@ def tray(runner):
         if msg==created:
             shell.Shell_NotifyIconW(0,c.byref(icon))
             return 0
-        if msg==0x8050 and lp in (0x205,0x203):
-            if lp==0x203:
+        if msg==0x8050 and lp in (0x205,0x203,0x405):
+            if lp in (0x203,0x405):
                 runner.command("open")
                 return 0
             menu = w.HMENU(user.CreatePopupMenu())
@@ -86,6 +90,19 @@ def tray(runner):
         runner.tray_ready.set()
         msg = w.MSG()
         while not runner.closing.wait(.03):
+            if time.monotonic()>=next_notice and runner.interactive:
+                next_notice=time.monotonic()+5
+                try:
+                    body=notice(runner.store,boot)
+                    if body:
+                        icon.flags=16
+                        icon.title="AutoWeb"
+                        icon.info=body
+                        icon.kind=1
+                        shell.Shell_NotifyIconW(1,c.byref(icon))
+                        icon.flags=7
+                except Exception:
+                    runner.alert="Notification unavailable. Check Activity."
             while user.PeekMessageW(c.byref(msg),None,0,0,1):
                 user.TranslateMessage(c.byref(msg))
                 user.DispatchMessageW(c.byref(msg))

@@ -1,46 +1,12 @@
-# AutoWeb 4.0.0-rc.1 | Start here
+# AutoWeb 5.0.0-preview.1 | Start here
 
 **Already installed?** Update once, verify, then launch Studio. For daily use, skip to [step 3](#3-launch-studio-any-day).
 
 [Copilot and CSV lookups](#try-copilot) · [Parallel SELECTs](sql-script.md#opt-in-parallel-select-groups) · [One CSV](#a-run-a-sql-file-and-download-one-csv) · [Several statements](#b-run-several-statements) · [Python](#c-run-sql-from-python) · [Scheduled Excel](#d-schedule-an-excel-report-without-code) · [Watched files](#e-process-files-as-they-arrive) · [Record a routine](#f-record-a-browser-or-windows-routine) · [Troubleshooting](#g-find-a-problem)
 
-**Release SHA-256**
+**New to this preview?** Read [Everyday setup and recovery](everyday.md). Recheck the private connector and registered tasks after a version change. Use the Windows rehearsal before relying on scheduled reports.
 
-```text
-6d5499cd428451fd3517ebc465c656de1f8258ac1d69d65fba3a2f76f4bf74f8
-```
-
-Enter the shared notepad password only at the hidden password prompt. Compare the checksum above with the [release commit](https://github.com/Varsha-20072003/AutoWeb/commit/8d474d8507e36a3bf8b29da9cdf6b404e972f505).
-
-## 1. Update OR install
-
-Use Windows Command Prompt (CMD). Open the **outer folder** that contains your standalone `setup.py`. The inner `AutoWeb` folder holds the installed program. Keep your own scripts outside that inner folder.
-
-Use Python 3.10+, Node.js 22.4+ and an approved installed Edge or Chrome. No pip or npm packages are needed.
-
-If you have the outer installer from 3.1 or newer, keep it. Otherwise copy this entire file into the outer folder as [setup.py](https://github.com/Varsha-20072003/AutoWeb/blob/8d474d8507e36a3bf8b29da9cdf6b404e972f505/setup.py).
-
-Finish active tasks and choose **Settings → Exit runner** or exit from the tray. Closing a Studio tab leaves the runner active.
-
-If installed, run this command once.
-
-```cmd
-python setup.py update --sha256 6d5499cd428451fd3517ebc465c656de1f8258ac1d69d65fba3a2f76f4bf74f8
-```
-
-**First install only** — If there is no installation yet, use this command instead of update.
-
-```cmd
-python setup.py install --sha256 6d5499cd428451fd3517ebc465c656de1f8258ac1d69d65fba3a2f76f4bf74f8
-```
-
-## 2. Verify
-
-```cmd
-python setup.py verify --sha256 6d5499cd428451fd3517ebc465c656de1f8258ac1d69d65fba3a2f76f4bf74f8
-```
-
-Expect **133 verified files for AutoWeb 4.0.0-rc.1**. Stop if verification fails. After an upgrade, check Approvals for jobs that need a fresh review.
+See the [published Windows guide](https://github.com/Varsha-20072003/AutoWeb/blob/main/docs/start-here.md) for the trusted checksum and copyable installation commands.
 
 ## 3. Launch Studio any day
 
@@ -52,7 +18,11 @@ You can also double-click `Start-AutoWeb.bat` in the installed tools folder. Cho
 
 Open **History → Details → Show folder**. In `report.xlsx` the Data sheet should show North 36 and South 12. This example uses sample rows and needs no website.
 
+For supervised practice, use **Home → Guided setup → First report**. Save for testing, choose Test in Automations, check Reports, then enable. Use **Schedule** for missed dates and **Activity** for offline or visible-start waits.
+
 ## Try Copilot
+
+For a new workflow, choose **New draft** and follow the [designer steps](everyday.md#ask-copilot-for-a-new-workflow). The walkthrough below uses an existing registered task.
 
 Choose **Copilot → Register task** and register First report as sample. Start a manual request, download the instructions and paste the exact execute object into **Review reply**. See [the Copilot guide](copilot.md) for a complete rehearsal, CSV lookup and private connector setup. Teams can send approved summaries. In the private Edge pilot, returning a limited CSV needs a separate file test, a task policy and your explicit choice on the request. Leave this off for the rehearsal.
 

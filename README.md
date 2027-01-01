@@ -1,4 +1,4 @@
-# AutoWeb 4.0.0-rc.1
+# AutoWeb 5.0.0-preview.1
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
@@ -6,25 +6,20 @@ Drive a locally installed Chrome or Edge browser from Python or JavaScript. One 
 
 ### Current three-note release
 
-[AutoWeb 4.0.0-rc.1 · 133 files · release commit 8d474d8](https://github.com/Varsha-20072003/AutoWeb/commit/8d474d8507e36a3bf8b29da9cdf6b404e972f505)
+See the [published Windows guide](https://github.com/Varsha-20072003/AutoWeb/blob/main/docs/start-here.md) for the trusted checksum and copyable installation commands.
 
-**Trusted release SHA-256**
+## What's new in the 5.0 preview
 
-```text
-6d5499cd428451fd3517ebc465c656de1f8258ac1d69d65fba3a2f76f4bf74f8
-```
+Start at **Home → Guided setup → First report**. The [everyday guide](docs/everyday.md) walks through setting up a task, verifying it, recovering missed dates and making reports with Copilot.
 
-For an existing installation, finish running tasks and exit the runner. Use CMD in the outer folder containing `setup.py`. Run one command at a time and launch Studio only after verification succeeds.
+- **Explore and Academy** give you searchable examples, practice lessons and local data previews.
+- **Laptop schedules** can use silent execution, wait for a reachable site, ask before taking focus and recover a missed date. Existing version 1 jobs keep their approval model. Upgrade individual tasks in the builder.
+- **Copilot Designer** turns a scoped reply into a draft for review. [Shareable master guide](docs/Copilot-Designer.md). The live Teams connector still needs a permitted Windows pilot.
+- **Reports** include Excel charts, reconciliation checks, unusual row-count holds and optional status-only feedback. Local task backups restore as drafts.
 
-```cmd
-python setup.py update --sha256 6d5499cd428451fd3517ebc465c656de1f8258ac1d69d65fba3a2f76f4bf74f8
-python setup.py verify --sha256 6d5499cd428451fd3517ebc465c656de1f8258ac1d69d65fba3a2f76f4bf74f8
-AutoWeb\tools\Start-AutoWeb.bat
-```
+This preview needs an authorized Windows pilot and 24-hour soak before production use.
 
-Keep your outer installer if it is version 3.1 or newer. For an older installer, replace just the outer [setup.py](https://github.com/Varsha-20072003/AutoWeb/blob/8d474d8507e36a3bf8b29da9cdf6b404e972f505/setup.py). For a first install, follow the [installation steps](docs/start-here.md#1-update-or-install). The digest above identifies the published package at its release commit. Later documentation edits on `main` do not change that package.
-
-## What's new in the release candidate
+## What changed in the 4.0 release candidate
 
 Start with the [release walkthrough](docs/release-candidate.md). This package includes the work from betas 4–6. Windows and live private-chat qualification are still open.
 

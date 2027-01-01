@@ -243,6 +243,13 @@ def foreground(item):
           match([info(item["hwnd"])],item),"The selected window lost focus.")
 
 
+def input_stamp():
+    check(os.name=="nt" and unlocked())
+    last=(c.c_uint32*2)(8,0)
+    check(user.GetLastInputInfo(last))
+    return last[1]
+
+
 def act(spec):
     check(os.name=="nt" and unlocked(),"Sign in and unlock the Windows desktop.")
     action = spec["action"]
@@ -285,9 +292,9 @@ def act(spec):
         check(user.PostMessageW(hwnd,0x0010,0,0))
     elif action in ("invoke","fill"):
         control(item["hwnd"],spec["control"],action,spec.get("value",""))
-    elif action in ("shortcut","copy","paste"):
-        key = {"copy":"Ctrl+C","paste":"Ctrl+V"}.get(action,spec.get("value"))
-        keys = {"Ctrl+C":[17,67],"Ctrl+V":[17,86],"Ctrl+A":[17,65],"Ctrl+S":[17,83],
+    elif action in ("shortcut","copy","paste","excelRefresh"):
+        key = {"excelRefresh":"RefreshAll","copy":"Ctrl+C","paste":"Ctrl+V"}.get(action,spec.get("value"))
+        keys = {"RefreshAll":[17,18,116],"Ctrl+C":[17,67],"Ctrl+V":[17,86],"Ctrl+A":[17,65],"Ctrl+S":[17,83],
                 "Ctrl+O":[17,79],"Enter":[13],"Tab":[9],"Escape":[27],"Down":[40],"Up":[38]}
         check(key in keys,"Choose a supported shortcut.")
         with automation() as (api,keep):

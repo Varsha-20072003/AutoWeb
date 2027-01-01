@@ -12,7 +12,7 @@ import time
 
 from ..common import iter_data, read_data, write_data, write_rows, write_workbook
 from ..sync_api import Browser
-from . import inputs, large
+from . import inputs, large, quality
 from .model import DATA, RISK, filename, fingerprint, integer, require, validate, web_url
 from .store import Store, digest, grant, regular
 
@@ -165,10 +165,11 @@ def browser_action(s,folder,rows,output,expected_hash=None):
             require(set(r)==allowed, "Unexpected fields in the exported file.")
         require(count==len(rows), "Export changed. Verify the report before delivery.")
     with Browser(s.get("browser","edge"), origins=[origin], strict=True, approvals={origin:names},
-                 profile=s.get("profile","jobs"), download_dir=folder, upload_dir=folder if op=="deliver" else None,
+                 headless=s.get("_silent",False),profile=s.get("profile","jobs"), download_dir=folder, upload_dir=folder if op=="deliver" else None,
                  timeout=20000,launch_timeout=60000) as browser:
         if op == "web":
             result = browser.run_workflow(s["flow"],inputs=s.get("inputs",{}),rows=rows)
+            s["_repairs"]=result.get("repairs",[])
             return result["rows"], output
         page = browser.new_page()
         page.goto(url)
@@ -221,7 +222,7 @@ def sql_step(s,prepared,folder):
     path, steps, url, browser, context = prepared
     export = steps[-1]["kind"]=="select" or s.get("each") and any(st["kind"]=="select" for st in steps)
     result = run_script(path,s.get("limit",10),folder/"results.csv" if export else None,
-                        url=url,browser=browser,allow_create=s.get("create",False),
+                        url=url,browser=browser,silent=s.get("_silent",False),allow_create=s.get("create",False),
                         each=s.get("each",False),context=context,expected_steps=steps,parallel=s.get("parallel",1),
                         expected_hash=digest(path) if s.get("parallel",1)>1 else None)
     return result[-1] if isinstance(result,list) else result
@@ -231,8 +232,12 @@ def execute(store, ident):
     run = store.get(ident)
     job = validate(json.loads(run["spec"]))
     require(run["status"]=="running" and grant(job,run["sha"],run["inputs"])==run["approval"], "Run is not authorized.")
-    folder = store.root/"Output"/(datetime.now().strftime("%Y%m%d-%H%M%S-")+ident)
-    folder.mkdir(mode=0o700)
+    directory=store.root/"Output"
+    layout=job.get("policy",{}).get("layout","run")
+    if layout!="run":
+        directory=directory/layout/store.sql_date(run).strftime({"daily":"%Y-%m-%d","weekly":"%G-W%V","monthly":"%Y-%m"}[layout])
+    folder=directory/(datetime.now().strftime("%Y%m%d-%H%M%S-")+ident)
+    folder.mkdir(mode=0o700,parents=True)
     source = output = None
     if run["source"]:
         work = store.root/"Processing"/ident
@@ -240,8 +245,11 @@ def execute(store, ident):
         source = work / ("input"+Path(run["source"]).suffix.lower())
         with source.open("xb") as stream:
             require(digest(run["source"],stream)==run["sha"],"Input changed after it was queued. Submit it again.")
+        from .everyday import check_source
+        check_source(job,run["source"],source)
     staged = inputs.stage(job,run["inputs"],store.root/"Processing"/ident)
     rows = []
+    volume = None
     # Once an external action has started, later local errors must not offer
     # an unguarded replay of an already executed script or submitted form.
     has_effect = False
@@ -250,6 +258,7 @@ def execute(store, ident):
     skip = 0
     branches = []
     last = None
+    last_input = None
     try:
         for number,s in enumerate(job["steps"],1):
             if skip:
@@ -267,6 +276,11 @@ def execute(store, ident):
             if not control and not all(branches):
                 skipped += 1
                 continue
+            if op=="web":
+                s=dict(s)
+            if op in ("sql","lookup","monitor","web","download","deliver") and job.get("policy",{}).get("mode")=="silent":
+                s=dict(s,_silent=True)
+            volume=None
             if op in inputs.TABLES:
                 s = dict(s,file=str(staged[number][0]))
             with store.db() as db:
@@ -283,13 +297,33 @@ def execute(store, ident):
                 output = folder/filename(s["name"])
                 require(not output.exists(),"Choose a distinct output name.")
                 counts = large.process(source,s,output)
+                volume=counts["rows"]
                 with store.db() as db:
                     db.execute("INSERT OR REPLACE INTO totals VALUES(?,?)",(ident,json.dumps(counts)))
             elif op=="read":
                 rows = table(output or source,s.get("sheet"))
             elif op=="combine":
                 rows = combine(staged[number])
+            elif op=="quality":
+                quality.check(rows,s,store.sql_date(run))
+            elif op=="workbook":
+                from .workbook import report
+                output=folder/filename(s["name"])
+                report(output,rows,s["key"],s["column"])
+                volume=len(rows)
+            elif op=="mail":
+                from email.message import EmailMessage
+                from email.policy import SMTP
+                msg=EmailMessage()
+                msg["Subject"]=s["subject"]
+                msg["X-Unsent"]="1"
+                msg.set_content(s.get("message",""))
+                draft=folder/f"draft-{number}.eml"
+                with draft.open("xb") as stream:
+                    stream.write(msg.as_bytes(policy=SMTP))
+                output=output or draft
             elif op=="export":
+                volume=len(rows)
                 output = folder/filename(s["name"])
                 require(not output.exists(),"Choose a distinct output name.")
                 if output.suffix.lower()==".xlsx":
@@ -320,6 +354,7 @@ def execute(store, ident):
                     nonlocal has_effect
                     has_effect = True
                 output, counts = lookup(s, source, folder, submitted)
+                volume=counts.get("rows")
                 with store.db() as db:
                     db.execute("INSERT INTO totals VALUES (?,?)", (ident, json.dumps(counts)))
             elif op=="sql":
@@ -336,7 +371,10 @@ def execute(store, ident):
                 except SqlDiagnostic as diagnostic:
                     require(False, str(diagnostic))
                 rows = []
-                if output and any(follow["op"] not in ("archive","handoff","delay","read") for follow in job["steps"][number:]):
+                if output and job["version"]==2:
+                    volume=sum(1 for _ in iter_data(output))
+                if output and number<len(job["steps"]) and job["steps"][number]["op"]!="read" and any(
+                        follow["op"] not in ("archive","handoff","delay","read") for follow in job["steps"][number:]):
                     rows = table(output)
             elif op=="python":
                 require(digest(source)==run["sha"],"The reviewed script changed.")
@@ -353,9 +391,13 @@ def execute(store, ident):
                 has_effect |= op in RISK
                 rows, output = browser_action(s,folder,rows,output,report_hash)
             elif op=="desktop":
-                from .desktop import act
+                from .desktop import act,input_stamp
+                if job["version"]==2 and last_input is not None:
+                    require(input_stamp()==last_input,"Keyboard or mouse activity detected. Check the last completed step.")
                 has_effect |= s["action"] not in ("wait","focus")
                 act(s)
+                if job["version"]==2:
+                    last_input=input_stamp()
             elif op=="delay":
                 time.sleep(s["seconds"])
             elif op=="handoff":
@@ -369,6 +411,11 @@ def execute(store, ident):
                 rows = transform(rows,s)
             with store.db() as db:
                 db.execute("UPDATE timeline SET end=? WHERE run=? AND step=?",(time.time(),ident,number))
+                if volume is not None or s.get("_repairs"):
+                    checkpoint={"rows":volume} if volume is not None else {"readAlternatives":s["_repairs"]}
+                    db.execute("INSERT OR REPLACE INTO checkpoints VALUES(?,?,?)",(ident,number,json.dumps(checkpoint)))
+            if volume is not None and quality.inspect(store,ident,job,output,volume,number):
+                return
             completed += 1
             last = op
         summary = f"Completed {completed} step" + ("" if completed==1 else "s")

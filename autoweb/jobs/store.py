@@ -9,9 +9,10 @@ import sqlite3
 import sys
 import stat
 import time
+import threading
 import uuid
 
-from . import inputs
+from . import inputs, everyday, feedback
 from .schedules import check_graph, due_time, next_time
 from .capacity import available, capacity, resources
 from .model import RISK, VERSION, encode, fingerprint, home, require, validate
@@ -65,10 +66,11 @@ class Store:
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         for folder in ("Inbox", "Archive", "Output", "Processing", "Jobs"):
             (self.root / folder).mkdir(exist_ok=True, mode=0o700)
+        self.connections=threading.local()
         self.seen = {}
         self.session = uuid.uuid4().hex
         with self.db() as db:
-            db.executescript("""
+            db.executescript(everyday.SCHEMA+feedback.SCHEMA+"""
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS jobs(
               id TEXT PRIMARY KEY, spec TEXT, enabled INTEGER, anchor REAL, last REAL, error TEXT DEFAULT '');
@@ -93,7 +95,22 @@ class Store:
             """)
 
     @contextmanager
+    def poll_connection(self):
+        """Reuse SQLite's schema cache only within one dashboard poll, on this thread."""
+        with self.db() as db:
+            self.connections.poll=db
+            try:
+                yield
+            finally:
+                del self.connections.poll
+
+    @contextmanager
     def db(self):
+        poll=getattr(self.connections,"poll",None)
+        if poll is not None and not poll.in_transaction:
+            with poll:
+                yield poll
+            return
         db = sqlite3.connect(self.root / "runner.sqlite", timeout=10)
         db.row_factory = sqlite3.Row
         try:
@@ -138,7 +155,11 @@ class Store:
             check_graph(job,known)
             require(not db.execute("SELECT 1 FROM runs WHERE status='running' AND job=?", (ident,)).fetchone(),
                     "Wait until this job finishes before changing it.")
+            if job["version"]==2:
+                enabled=False
             if known.get(ident) == job:
+                if job["version"]==2:
+                    return ident
                 db.execute("UPDATE jobs SET enabled=? WHERE id=?", (enabled, ident))
                 return ident
             # Pending events may be picked up under a revised definition.
@@ -148,6 +169,10 @@ class Store:
                           event=CASE WHEN event LIKE 'copilot/%' OR event LIKE 'retry/%' THEN event END
                           WHERE job=? AND status IN ('queued','review')""", (now, ident))
             db.execute("DELETE FROM grants WHERE job=?", (ident,))
+            db.execute("DELETE FROM routes WHERE job=?",(ident,))
+            db.execute("DELETE FROM step_grants WHERE job=?",(ident,))
+            db.execute("DELETE FROM trial_inputs WHERE run IN (SELECT run FROM trials WHERE job=?)",(ident,))
+            db.execute("DELETE FROM trials WHERE job=?",(ident,))
             db.execute("INSERT OR REPLACE INTO jobs(id,spec,enabled,anchor,last) VALUES(?,?,?,?,?)",
                        (ident, spec, enabled, now, now))
             db.execute("INSERT INTO versions VALUES(?,?,?)", (ident, now, spec))
@@ -155,6 +180,17 @@ class Store:
 
     def enable(self, ident, enabled):
         with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT spec FROM jobs WHERE id=?",(ident,)).fetchone()
+            require(row,"Unknown job.")
+            job=json.loads(row[0])
+            if enabled and job["version"]==2:
+                require(everyday.passed(db,job),"Run a successful supervised test of this revision first.")
+                changed=db.execute("UPDATE trials SET activated=1 WHERE job=? AND pin=? AND completed IS NOT NULL AND activated=0",
+                                   (ident,everyday.trial_pin(job)))
+                if changed.rowcount:
+                    now=time.time()
+                    db.execute("UPDATE jobs SET anchor=?,last=? WHERE id=?",(now,now,ident))
             updated = db.execute("UPDATE jobs SET enabled=? WHERE id=?", (bool(enabled), ident))
             require(updated.rowcount, "Unknown job.")
         return ident
@@ -171,16 +207,32 @@ class Store:
             require(row, "Unknown run.")
             return dict(row,inputs=auxiliary(db,ident))
 
-    def queue(self, ident, source=None, event=None, *, expected=None, now=None, expected_sha=None, prechecked=None, expected_inputs=None, dependencies=()):
+    def queue(self, ident, source=None, event=None, *, expected=None, now=None, expected_sha=None, prechecked=None, expected_inputs=None, dependencies=(), trial=False):
         job = self.job(ident)
         if expected:
             require(job == expected, "Job changed during scheduling.")
         now = time.time() if now is None else now
+        if trial:
+            require(job["version"]==2 and event is None,"Choose a version 2 task for supervised testing.")
+            event="trial/"+uuid.uuid4().hex
+            if job["trigger"]["kind"]=="after" and not source and not job.get("source"):
+                with self.db() as db:
+                    parent=db.execute("""SELECT output FROM runs WHERE job=? AND status='done'
+                       AND coalesce(event,'') NOT LIKE 'copilot/%' ORDER BY finished DESC LIMIT 1""",
+                       (job["trigger"]["job"],)).fetchone()
+                if parent and parent["output"] and Path(parent["output"]).is_file():
+                    source=parent["output"]
+                elif any(s["op"] in {"read","match","lookup","stream","archive","copy","sql","python"}
+                         for s in job["steps"]):
+                    raise ValueError("Test the prerequisite first and check its output file.")
+            if job["trigger"]["kind"]=="watch":
+                source=source or (inputs.files(job["steps"][0])[0] if job.get("policy",{}).get("inputs")=="combine"
+                                  else everyday.newest(job["trigger"]))
         if event:
             with self.db() as db:
                 if db.execute("SELECT 1 FROM runs WHERE job=? AND event=?", (ident,event)).fetchone():
                     return
-        if job["trigger"]["kind"]=="after_all":
+        if not trial and job["trigger"]["kind"]=="after_all":
             require(len(dependencies)==len(job["trigger"]["jobs"]) and event=="after/"+fingerprint(dependencies),
                     "This task starts automatically after all prerequisites succeed.")
         if job["trigger"]["kind"] == "after" and not event:
@@ -195,10 +247,12 @@ class Store:
             require(source and Path(source).suffix.lower() == ".py", "Python requires a .py source.")
         if "sql" in ops:
             require(source and Path(source).suffix.lower() == ".sql", "SQL Lab requires a .sql source.")
-        if not source and ops & {"stream", "match", "copy", "archive"}:
+        if not source and (ops & {"stream", "match", "copy", "archive"} or job["steps"][0]["op"]=="read"):
             raise ValueError("The prerequisite produced no available input file.")
         if source and ops & {"python", "sql"}:
             require(regular(source).stat().st_size <= 512 * 1024, "Choose a script under 512 KiB for review.")
+        if source:
+            everyday.check_source(job,source)
         if prechecked is not None:
             require(event and event.startswith("copilot/") and prechecked==expected_sha,
                     "Only use prechecked bytes for an exact registered request.")
@@ -209,22 +263,41 @@ class Store:
             event = "inbox/" + sha
         require(expected_sha is None or sha == expected_sha, "The registered input changed. Review it locally.")
         manifest = inputs.snapshot(job)
+        inbox="inbox/"+(fingerprint(manifest) if job.get("policy",{}).get("inputs")=="combine" else sha)
+        if event and event.startswith("inbox/"):
+            event=inbox
         require(expected_inputs is None or manifest==expected_inputs,"Secondary inputs changed. Submit a fresh run.")
         token = grant(job,sha,manifest)
         rid = uuid.uuid4().hex
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute("SELECT * FROM jobs WHERE id=?", (ident,)).fetchone()
-            require(current["enabled"] and current["spec"] == encode(job), "Job disabled or changed.")
-            for parent,task in zip(dependencies,job["trigger"].get("jobs",[]),strict=True):
+            require((trial or current["enabled"]) and current["spec"] == encode(job), "Job disabled or changed.")
+            for parent,task in zip(dependencies,[] if trial else job["trigger"].get("jobs",[]),strict=True):
                 ready = db.execute("""SELECT 1 FROM runs WHERE id=? AND job=? AND status='done'
-                            AND finished>=? AND coalesce(event,'') NOT LIKE 'copilot/%'
+                            AND finished>=? AND coalesce(event,'') NOT LIKE 'copilot/%' AND coalesce(event,'') NOT LIKE 'trial/%'
                             AND NOT EXISTS(SELECT 1 FROM links WHERE parent=? AND child=?)""",
                             (parent,task,current["anchor"],parent,ident)).fetchone()
                 if not ready:
                     return
             approved = db.execute("SELECT 1 FROM grants WHERE approval=?", (token,)).fetchone()
             status = "review" if ops & RISK and not approved else "queued"
+            if job["version"]==2:
+                required=list(everyday.keys(job,sha,manifest))
+                require(not any(c=="disabled" for _,c,_ in required),"A step is disabled. Edit the task before running.")
+                require(trial or not event or all(c!="manual" for _,c,_ in required),"A step needs manual execution.")
+                if not trial:
+                    require(everyday.passed(db,job,sha),"Run a supervised test of this task and script first.")
+                    if event==inbox and db.execute("""SELECT 1 FROM trials JOIN trial_inputs USING(run)
+                            WHERE job=? AND pin=? AND inbox=? AND completed IS NOT NULL""",
+                            (ident,everyday.trial_pin(job),inbox)).fetchone():
+                        return
+                status="review" if any(trial or c not in ("repeat","inputs") or not db.execute(
+                    "SELECT 1 FROM step_grants WHERE pin=?",(pin,)).fetchone() for _,c,pin in required) else "queued"
+                if trial and ops & everyday.BROWSER:
+                    status="review"
+                if job.get("policy",{}).get("inputs")=="ask":
+                    status="review"
             if event and not event.startswith(("inbox/", "after/", "retry/")) and db.execute(
                 "SELECT 1 FROM runs WHERE job=? AND status IN ('queued','running','review','uncertain')", (ident,)).fetchone():
                 return
@@ -232,6 +305,15 @@ class Store:
                 (id,job,spec,event,status,priority,created,source,sha,approval) VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (rid,ident,encode(job),event,status,job.get("priority",5),now,str(source or ""),sha,token))
             if db.execute("SELECT changes()").fetchone()[0]:
+                if trial:
+                    db.execute("INSERT INTO trial_inputs VALUES(?,?,?)",(rid,sha,inbox))
+                    db.execute("INSERT INTO trials(run,job,pin) VALUES(?,?,?)",(rid,ident,everyday.trial_pin(job)))
+                if job["version"]==2:
+                    from .laptop import initial_wait
+                    initial_wait(db,rid,job,now)
+                if event and event.startswith("time/"):
+                    db.execute("UPDATE occurrences SET run=?,state=CASE WHEN state='recover' THEN 'manual' ELSE 'queued' END WHERE job=? AND anchor=? AND due=?",
+                               (rid,ident,current["anchor"],float(event[5:])))
                 for parent in dependencies:
                     db.execute("INSERT INTO links VALUES(?,?)",(parent,ident))
                 if manifest:
@@ -255,7 +337,13 @@ class Store:
                 changed = db.execute("UPDATE runs SET status='queued' WHERE id=? AND status='review' AND approval=?",(ident,token))
                 require(changed.rowcount, "Already reviewed.")
                 if decision == "always":
-                    db.execute("INSERT OR IGNORE INTO grants VALUES(?,?)", (token,row["job"]))
+                    job=json.loads(row["spec"])
+                    if job["version"]==2:
+                        db.executemany("INSERT OR IGNORE INTO step_grants VALUES(?,?,?)",
+                            [(row["job"],idx,pin) for idx,c,pin in everyday.keys(job,row["sha"],row["inputs"])
+                             if c in ("repeat","inputs")])
+                    else:
+                        db.execute("INSERT OR IGNORE INTO grants VALUES(?,?)", (token,row["job"]))
             else:
                 allowed = ("uncertain",) if decision == "resolved" else ("review","queued")
                 require(row["status"] in allowed, "Run cannot be changed.")
@@ -269,7 +357,15 @@ class Store:
         folder = Path(trigger["folder"])
         require(folder.is_dir(), "Inbox unavailable.")
         errors = 0
-        for path in sorted(folder.glob(trigger["pattern"])):
+        candidates=sorted(folder.glob(trigger["pattern"]))
+        selection=job.get("policy",{}).get("inputs","latest" if job["version"]==2 else "each")
+        if selection=="combine":
+            files=inputs.files(job["steps"][0]) if any(everyday.candidate(f) for f in candidates) else []
+            stamps=[(str(f),f.stat()) for f in files]
+            candidates=files[:1]
+        elif selection=="latest":
+            candidates=[everyday.newest(trigger)] if any(everyday.candidate(f) for f in candidates) else []
+        for path in candidates:
             if path.name.startswith((".", "~")) or path.suffix.lower() in (
                     ".part", ".tmp", ".crdownload", ".download", ".partial"):
                 continue
@@ -279,6 +375,8 @@ class Store:
                     continue
                 key = (ident, anchor, str(path))
                 stamp = (info.st_mtime_ns, info.st_ctime_ns, info.st_size, info.st_ino)
+                if selection=="combine":
+                    stamp=tuple((name,m.st_mtime_ns,m.st_ctime_ns,m.st_size,m.st_ino) for name,m in stamps)
                 prior = self.seen.get(key)
                 if not prior or prior[0] != stamp:
                     seen[key] = (stamp, now)
@@ -317,12 +415,7 @@ class Store:
                 if kind == "watch":
                     error = self._watch(job, row["anchor"], now, seen)
                 elif kind in ("interval", "daily", "weekdays", "monthly"):
-                    due = due_time(t,now,row["anchor"])
-                    if due > row["last"]:
-                        if t.get("catchup",True) or now-due < 60:
-                            self.queue(ident,event="time/"+str(due),expected=job,now=now)
-                        with self.db() as db:
-                            db.execute("UPDATE jobs SET last=? WHERE id=? AND anchor=?", (due,ident,row["anchor"]))
+                    everyday.schedule(self,row,job,now)
                 elif kind == "startup":
                     self.queue(ident,event="start/"+self.session,expected=job,now=now)
                 elif kind == "application":
@@ -336,7 +429,7 @@ class Store:
                     with self.db() as db:
                         for task in t["jobs"]:
                             result = db.execute("""SELECT id FROM runs WHERE job=? AND status='done'
-                              AND finished>=? AND coalesce(event,'') NOT LIKE 'copilot/%'
+                              AND finished>=? AND coalesce(event,'') NOT LIKE 'copilot/%' AND coalesce(event,'') NOT LIKE 'trial/%'
                               AND NOT EXISTS (SELECT 1 FROM links WHERE parent=runs.id AND child=?)
                               ORDER BY finished,rowid LIMIT 1""",(task,row["anchor"],ident)).fetchone()
                             if not result:
@@ -347,7 +440,7 @@ class Store:
                 elif kind == "after":
                     with self.db() as db:
                         parents = list(db.execute("""SELECT id,output FROM runs WHERE job=? AND status='done'
-                            AND coalesce(event,'') NOT LIKE 'copilot/%' AND finished>=? AND id NOT IN (SELECT parent FROM links WHERE child=?)""",
+                            AND coalesce(event,'') NOT LIKE 'copilot/%' AND coalesce(event,'') NOT LIKE 'trial/%' AND finished>=? AND id NOT IN (SELECT parent FROM links WHERE child=?)""",
                             (t["job"],row["anchor"],ident)))
                     for p in parents:
                         try:
@@ -374,8 +467,13 @@ class Store:
                 parent = run["event"][6:]
                 require(parent not in seen, "Invalid retry history. Check previous attempts.")
                 seen.add(parent)
-                run = db.execute("SELECT event,created FROM runs WHERE id=?", (parent,)).fetchone()
+                run = db.execute("SELECT id,event,created FROM runs WHERE id=?", (parent,)).fetchone()
                 require(run, "Missing retry history. Check previous attempts.")
+            if (run["event"] or "").startswith("time/"):
+                slot=db.execute("SELECT day FROM occurrences WHERE run=?",(run["id"],)).fetchone()
+                if slot:
+                    return datetime.fromisoformat(slot["day"]).date()
+                return datetime.fromtimestamp(float(run["event"][5:])).date()
         return datetime.fromtimestamp(run["created"]).date()
 
     def retry(self, ident):
@@ -383,6 +481,7 @@ class Store:
         require(row["status"] in ("failed","resolved","cancelled","expired"), "Resolve the outcome first.")
         require(json.loads(row["spec"])["trigger"]["kind"]!="after_all",
                 "Check all prerequisites and let the next complete set start this job.")
+        require(not (row["event"] or "").startswith("trial/"),"Start a new supervised test.")
         require(not (row["event"] or "").startswith("copilot/"),
                 "Start a fresh Copilot request after checking the outcome.")
         job = json.loads(row["spec"])
@@ -405,6 +504,8 @@ class Store:
                 db.execute("DELETE FROM artifacts WHERE run=?",(row["id"],))
                 db.execute("DELETE FROM totals WHERE run=?",(row["id"],))
                 db.execute("DELETE FROM timeline WHERE run=?",(row["id"],))
+                for table in ("checkpoints","waits","notices","metrics","volumes","feedback"):
+                    db.execute(f"DELETE FROM {table} WHERE run=?",(row["id"],))
                 db.execute("""UPDATE runs SET status='archived',spec='{}',source='',message='',output='',
                         approval='',sha='' WHERE id=?""",(row["id"],))
             return len(old)
@@ -414,23 +515,32 @@ class Store:
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             limits = capacity(limits if limits is not None else {"workers": 1})
-            active = [resources(json.loads(r[0])) for r in db.execute("SELECT spec FROM runs WHERE status='running'")]
+            running = [json.loads(r[0]) for r in db.execute("SELECT spec FROM runs WHERE status='running'")]
+            if any(j.get("policy",{}).get("resources")=="light" for j in running):
+                return
+            active = [resources(j) for j in running]
             if len(active) >= limits["workers"]:
                 return
             for row in db.execute("""SELECT r.* FROM runs r JOIN jobs j ON j.id=r.job
-                    WHERE j.enabled AND r.status='queued' AND NOT EXISTS
-                    (SELECT 1 FROM runs x WHERE x.job=r.job AND x.status='uncertain')
+                    WHERE (j.enabled OR r.event LIKE 'trial/%') AND r.status='queued' AND NOT EXISTS
+                    (SELECT 1 FROM runs x WHERE x.job=r.job AND x.status IN ('uncertain','held'))
                     ORDER BY r.priority + CAST((? - r.created)/600 AS INTEGER) DESC,r.created,r.rowid""", (now,)):
                 job = json.loads(row["spec"])
                 expiry = job.get("expires",0)
                 if expiry and now - row["created"] >= expiry*60:
                     db.execute("UPDATE runs SET status='expired',finished=? WHERE id=?", (now,row["id"]))
                     continue
+                if active and job.get("policy",{}).get("resources")=="light":
+                    continue
                 if not desktop_available and any(s["op"]=="desktop" for s in job["steps"]):
                     continue
                 if not available(job, active, limits) or not in_window(job["trigger"].get("window"),now):
                     continue
-                if not interactive and any(s["op"] in RISK | {"monitor"} for s in job["steps"]):
+                if job["version"]==2:
+                    from .laptop import permitted
+                    if not everyday.ready_date(db,row,job,now) or not permitted(db,row,job,interactive,now):
+                        continue
+                elif not interactive and any(s["op"] in RISK | {"monitor"} for s in job["steps"]):
                     continue
                 token = grant(job,row["sha"],auxiliary(db,row["id"]))
                 if token != row["approval"]:
@@ -441,14 +551,23 @@ class Store:
 
     def finish(self, ident, status, message="", output=""):
         with self.db() as db:
-            db.execute("UPDATE runs SET status=?,message=?,output=?,finished=? WHERE id=? AND status='running'",
+            updated=db.execute("UPDATE runs SET status=?,message=?,output=?,finished=? WHERE id=? AND status='running'",
                        (status,message,str(output or ""),time.time(),ident))
+
+            if updated.rowcount and status=="done":
+                db.execute("UPDATE trials SET completed=? WHERE run=?",(time.time(),ident))
 
     def recover(self):
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("""UPDATE runs SET status='cancelled',finished=?,message='Copilot session ended.'
                           WHERE event LIKE 'copilot/%' AND status IN ('queued','review')""", (time.time(),))
+            db.execute("UPDATE waits SET allowed=0,wake=CASE WHEN wake=-1 THEN 0 ELSE wake END")
+            for task in db.execute("SELECT spec FROM jobs WHERE enabled=1").fetchall():
+                job=json.loads(task[0])
+                if job["version"]==2 and not everyday.passed(db,job):
+                    db.execute("UPDATE jobs SET enabled=0,error='Version changed. Test before reactivating.' WHERE id=?",
+                               (job["id"],))
             for row in db.execute("SELECT id,spec,sha,approval FROM runs WHERE status IN ('queued','review')"):
                 spec = json.loads(row["spec"])
                 manifest = auxiliary(db,row["id"])
@@ -458,7 +577,7 @@ class Store:
                     continue
                 token = grant(spec,row["sha"],manifest)
                 if token != row["approval"]:
-                    status = "review" if any(s["op"] in RISK for s in spec["steps"]) else "queued"
+                    status = "review" if spec["version"]==2 or any(s["op"] in RISK for s in spec["steps"]) else "queued"
                     db.execute("UPDATE runs SET status=?,approval=? WHERE id=?", (status,token,row["id"]))
             db.execute("""UPDATE runs SET status='uncertain',finished=?,
                        message='Runner interrupted. Check effects before resolving. No automatic replay.'
@@ -478,12 +597,13 @@ class Store:
                     schedule[row["id"]] = next_time(spec["trigger"], now, row["anchor"])
             # Never hide an outstanding approval or reconciliation behind a history limit.
             fields = "SELECT id,job,status,created,started,finished,step,message,output FROM runs "
-            active = db.execute(fields + """WHERE status IN ('running','review','uncertain','queued')
+            active = db.execute(fields + """WHERE status IN ('running','review','uncertain','queued','held')
                 ORDER BY status='running' DESC,status='uncertain' DESC, priority DESC,created""")
             runs = [dict(r) for r in active]
-            recent = db.execute(fields + """WHERE status NOT IN ('running','review','uncertain','queued','archived')
+            recent = db.execute(fields + """WHERE status NOT IN ('running','review','uncertain','queued','held','archived')
                 ORDER BY created DESC LIMIT 300""")
             runs.extend(dict(r) for r in recent)
+            extra=everyday.status(db)
             completed = db.execute("SELECT count(*) FROM runs WHERE status='done' AND finished>=?",(midnight,)).fetchone()[0]
-        return dict(jobs=jobs,runs=runs,paused=bool(self.setting("paused")),root=str(self.root),
+        return dict(**extra,jobs=jobs,runs=runs,paused=bool(self.setting("paused")),root=str(self.root),
                     schedule=schedule,revisions=revisions,completedToday=completed)

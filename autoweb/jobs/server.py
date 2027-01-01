@@ -7,7 +7,7 @@ import secrets
 import threading
 
 from ..sync_api import Browser
-from . import desktop
+from . import desktop, console
 from .model import ROOT, describe, encode, plan, require, web_url
 from .store import regular
 from .templates import templates
@@ -35,6 +35,8 @@ class Studio:
     def dispatch(self, action, data):
         r, store = self.runner,self.store
         ident = data.get("id")
+        if action=="console":
+            return console.dispatch(self,data)
         if action=="library":
             return self.library.dispatch(data)
         if action=="copilot":
@@ -51,7 +53,8 @@ class Studio:
         if action=="init":
             return dict(**describe(),templates=templates(),capabilities=r.info)
         if action=="state":
-            return dict(**store.state(),library=self.library.state(),capacity=r.limits,copilot=r.copilot.status(),alert=r.alert,hotkey=r.hotkey,interactive=r.interactive,
+            with store.poll_connection():
+                return dict(**store.state(),**console.status(r),library=self.library.state(),capacity=r.limits,copilot=r.copilot.status(),alert=r.alert,hotkey=r.hotkey,interactive=r.interactive,
                         tray=r.has_tray,recording=bool(r.recording),captures=len(r.captures),
                         recorderBrowser=self.browser_name,recorderStarted=self.started)
         if action=="plan":
@@ -77,6 +80,8 @@ class Studio:
         if action=="revoke":
             with store.db() as db:
                 db.execute("DELETE FROM grants WHERE job=?",(ident,))
+                db.execute("DELETE FROM step_grants WHERE job=?",(ident,))
+                db.execute("DELETE FROM routes WHERE job=?",(ident,))
                 db.execute("UPDATE runs SET status='review' WHERE job=? AND status='queued'",(ident,))
             return True
         if action=="prune":
@@ -101,6 +106,7 @@ class Studio:
             with store.db() as db:
                 totals = db.execute("SELECT counts FROM totals WHERE run=?",(ident,)).fetchone()
                 run["counts"] = json.loads(totals[0]) if totals else {}
+                run["checkpoints"]=[dict(step=item["step"],**json.loads(item["data"])) for item in db.execute("SELECT * FROM checkpoints WHERE run=?",(ident,))]
                 timeline = [dict(r) for r in db.execute("SELECT * FROM timeline WHERE run=? ORDER BY step",(ident,))]
             run["guidance"] = guidance(run,job)
             return dict(run=run,job=job,review=review,timeline=timeline)
@@ -220,7 +226,7 @@ def studio(runner,token):
             self.wfile.write(content)
 
         def do_GET(self):
-            assets = {"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),"/app.css":("app.css","text/css")}
+            assets = {"/everyday.js":("everyday.js","text/javascript"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),"/app.css":("app.css","text/css")}
             if self.headers.get("Host")!=address or self.path not in assets:
                 return self.send(404,b"{}")
             name,kind = assets[self.path]

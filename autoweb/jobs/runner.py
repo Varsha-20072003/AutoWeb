@@ -16,7 +16,7 @@ import webbrowser
 from .model import ROOT, describe, plan, require
 from .store import Store
 from .capacity import capacity, resources
-from . import desktop
+from . import desktop, laptop
 
 
 def capabilities():
@@ -122,6 +122,8 @@ class Runner:
         self.capturing = threading.Lock()
         self.alert = ""
         self.interactive = True
+        self.budget = laptop.Budget()
+        self.next_backup=0
 
     def command(self,cmd):
         if cmd=="open":
@@ -195,7 +197,10 @@ class Runner:
                     self.end_worker(rid, "Desktop locked. Check effects before repeating.")
             if self.closing.is_set() or self.store.setting("paused") or self.recording or self.browser_recording:
                 return
-            while len(self.workers) < self.limits["workers"]:
+            cap=self.budget.sample(self.store,self.limits["workers"])
+            if not self.budget.space:
+                return
+            while len(self.workers) < cap:
                 rid = self.store.claim(interactive=self.interactive, limits=self.limits,
                                        desktop_available=not (self.copilot and self.copilot.live))
                 if not rid:
@@ -208,7 +213,7 @@ class Runner:
                 try:
                     worker = Worker(self.store,rid)
                     worker.desktop = "desktop" in keys
-                    worker.ui_task = bool(keys & {"desktop", "sql", "websites"})
+                    worker.ui_task = bool(keys & {"desktop", "sql", "websites"}) and (not laptop.silent_locked(job) or (self.store.get(rid)["event"] or "").startswith("trial/"))
                     self.workers[rid] = worker
                 except Exception:
                     self.store.finish(rid,"uncertain","Worker unavailable. Check permissions and run history.")
@@ -221,6 +226,16 @@ class Runner:
         def scan():
             try:
                 self.store.tick()
+                if not self.store.setting("paused"):
+                    laptop.scan(self.store)
+                    if self.copilot:
+                        from .feedback import poll
+                        poll(self.copilot)
+                if time.monotonic()>=self.next_backup:
+                    self.next_backup=time.monotonic()+3600
+                    if laptop.preferences(self.store)["backup"]:
+                        from .vault import save
+                        save(self.store,automatic=True)
             except Exception:
                 self.alert = "Could not scan all jobs. Check the inbox and workspace permissions."
         try:
@@ -314,7 +329,7 @@ def main(args):
             return
         return start(store,"--background" in args)
     cli = argparse.ArgumentParser(prog="autoweb jobs")
-    cli.add_argument("action",choices=["list","history","run","check","import","export","enable","disable","template"])
+    cli.add_argument("action",choices=["list","history","run","test","missed","check","import","export","enable","disable","template"])
     cli.add_argument("item",nargs="?")
     cli.add_argument("--json",action="store_true")
     ns = cli.parse_args(args[1:])
@@ -323,6 +338,8 @@ def main(args):
         data = store.state()["jobs" if ns.action=="list" else "runs"]
         if ns.action=="list":
             data = [dict(id=j["id"],name=j["name"],enabled=j["enabled"],trigger=j["trigger"]["kind"]) for j in data]
+    elif ns.action=="missed":
+        data=store.state()["occurrences"]
     elif not item:
         cli.error("Choose a job ID or definition file.")
     elif ns.action=="template":
@@ -338,6 +355,7 @@ def main(args):
     elif ns.action in ("enable","disable"):
         data = store.enable(item, ns.action=="enable")
     else:
-        rid = store.queue(item)
+        rid = store.queue(item,trial=ns.action=="test")
+        require(rid,"This input or run has already been queued. Check Activity.")
         data = dict(id=rid,status=store.get(rid)["status"],next="Start AutoWeb to process the queue.")
     print(json.dumps(data,indent=2))

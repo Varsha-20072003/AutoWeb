@@ -154,3 +154,41 @@ class Dashboard(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,"signed-in work account"):
                     deliver(page,switched,file)
                 self.assertEqual(page.locator(".receipt").count(),0)
+
+    def test_guided_setup_preview_and_activate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runner=Runner(Store(folder))
+            server=studio(runner,"guide")
+            url=f"http://127.0.0.1:{server.server_port}"
+            threads=[threading.Thread(target=fn,daemon=True) for fn in (runner.loop,server.serve_forever)]
+            for t in threads:
+                t.start()
+            try:
+                browser=os.environ.get("AUTOWEB_BROWSER","edge" if os.name=="nt" else "chromium")
+                with Browser(browser,headless=True,profile=None,origins=[url],timeout=8000) as app:
+                    page=app.new_page()
+                    page.goto(url+"/#guide")
+                    def click(selector):
+                        page.locator(selector).click()
+                    click("[data-cmd=aw-guide]")
+                    click("dialog [data-cmd=aw-goal][data-id='6']")
+                    click("[data-cmd=aw-create]")
+                    click(".row [data-cmd=save]")
+                    click("[data-cmd=commit][data-id=off]")
+                    click("[data-cmd=aw-test]")
+                    click("[data-cmd=aw-confirmTest]")
+                    click("nav [data-id=Reports]")
+                    click("[data-cmd=aw-report]")
+                    page.wait_until({"text":"North"})
+                    click("dialog [data-cmd=close]")
+                    click("nav [data-id=Automations]")
+                    click("[data-cmd=enable]")
+                    page.wait_for("[data-cmd=queue]")
+                    self.assertTrue(runner.store.state()["jobs"][0]["enabled"])
+            finally:
+                runner.closing.set()
+                runner.wake.set()
+                server.shutdown()
+                server.server_close()
+                for t in threads:
+                    t.join(3)

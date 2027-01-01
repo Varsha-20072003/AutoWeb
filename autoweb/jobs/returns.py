@@ -29,7 +29,7 @@ def prepare(store, rid, policy, dest):
     run = store.get(rid)
     require(run["status"]=="done" and run["event"].startswith("copilot/"),"No verified conversation result.")
     path = regular(run["output"])
-    require(path.parent.parent==store.root/"Output" and path.parent.name.endswith("-"+rid)
+    require(path.is_relative_to(store.root/"Output") and path.parent.name.endswith("-"+rid)
             and path.suffix.lower() in (".csv",".xlsx") and path.stat().st_size<=8*1024**2,
             "Review the generated file locally. File return supports up to 8 MiB.")
     with store.db() as db:

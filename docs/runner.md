@@ -1,4 +1,6 @@
-# Using AutoWeb 4
+# Using AutoWeb
+
+For guided creation, background execution, missed runs and safe draft reviews, use the [5.0 everyday guide](everyday.md). Share the [designer master guide](Copilot-Designer.md) with the matching session instructions when requesting a new workflow. The existing registered-task protocol is separate.
 
 ## First five minutes
 

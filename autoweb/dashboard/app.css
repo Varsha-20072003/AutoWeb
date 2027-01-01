@@ -109,3 +109,27 @@ progress{display:block;width:100%;height:7px;margin-top:10px;accent-color:var(--
 .outline[open]~#library{max-height:30vh}
 #draftStatus{display:block;margin-bottom:8px}
 @media(min-width:761px) and (max-height:880px){nav button{margin-bottom:1px;padding:7px 10px}nav small{margin:11px 10px 5px}.brand{min-height:54px;height:54px}}
+
+/* Studio navigation and laptop workspace */
+[hidden]{display:none!important}
+nav{min-height:0;overflow-y:auto;scrollbar-width:thin}
+aside .brand,aside #runner{flex-shrink:0}
+nav button{padding:7px 10px;margin-bottom:1px}
+nav small{margin:14px 10px 6px}
+.launchpad{display:grid;grid-template-columns:1fr auto;align-items:center;gap:20px;margin-top:22px;padding:26px 28px;border-radius:18px;background:linear-gradient(116deg,#094738,#115743 64%,#1e7159);color:#fff}
+.launchpad h2{font-size:clamp(21px,2vw,29px);letter-spacing:-.6px;margin:8px 0}
+.launchpad small{color:#b3f2d3;font-size:11px;font-weight:700;letter-spacing:1.6px}
+.launchpad p{color:#d7efe5;margin-bottom:18px}
+.launchpad button{background:#ffffff0d;color:#fff;border-color:#ffffff4d}
+.launchpad button.primary,.launchpad button:hover{background:#c0f5dc;color:#103c30}
+.route{display:grid;grid-template-columns:34px 1fr;align-items:center;gap:13px;font-size:13px;color:#edfff7;border-left:1px solid #ffffff30;padding:8px 22px}
+.route strong{background:#ffffff19;border-radius:8px;text-align:center;padding:7px 0;font-size:12px;color:#c4f9dd}
+.tick{display:flex;align-items:center;gap:8px;cursor:pointer;margin:10px 0}
+.tick input{width:16px;height:16px;flex-shrink:0;accent-color:var(--main)}
+.badge.held{background:var(--warm);color:var(--warn)}
+progress{accent-color:var(--main);vertical-align:middle}
+dialog pre{max-height:40vh;overflow:auto}
+#toolSearch{font-size:16px;padding:14px 16px}
+#view>.panel .row{min-width:0}
+@media(max-width:1050px){.route{display:none}.launchpad{display:block;padding:22px}}
+@media(max-width:760px){nav{overflow-x:auto}.launchpad .bar{align-items:stretch}nav small{display:none}}

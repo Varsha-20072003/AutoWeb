@@ -579,7 +579,7 @@ async function execute(job,ask,say,checkpoint) {
   for (;;) {
     let app,started=false;
     try {
-      app=await Browser.launch({browser:job.browser,profile:job.reuse?'sql-lab':null,headless:false,
+      app=await Browser.launch({browser:job.browser,profile:job.reuse?'sql-lab':null,headless:job.silent===true,
         timeout:20000,launchTimeout:120000,downloadDir:job.prepare || job.noExport ? undefined : job.folder});
       const {page,origin,manual}=await choosePage(app,job,ask,say);
       started=true;

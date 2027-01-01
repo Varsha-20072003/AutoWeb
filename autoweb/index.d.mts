@@ -209,3 +209,6 @@ export interface Page {
 }
 export function generate(flow: Workflow, language?: 'python'|'javascript', browser?: BrowserName): string;
 export function queueJob(id:string):Promise<{id:string;status:string;next:string}>;
+export function testJob(id:string):ReturnType<typeof queueJob>;
+export function activateJob(id:string):Promise<string>;
+export function missedJobs():Promise<Array<{job:string;day:string;due:number;anchor:number;run:string|null;state:string}>>;

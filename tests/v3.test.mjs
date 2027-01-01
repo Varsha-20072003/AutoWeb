@@ -192,6 +192,8 @@ test('v3 local workflows',async t=>{
   await t.test('read fallback matches only one visible target',async()=>{
     const result=await run([{action:'text',css:'#missing',fallbacks:['#go'],as:'caption'},{action:'emit',fields:{Label:'caption'}}]);
     assert.deepEqual(result.rows,[{Label:'Save'}]);
+    assert.deepEqual(result.repairs,[{step:2,alternative:1}]); // navigation is step 1
+    await assert.rejects(run([{action:'text',css:'#missing',fallbacks:['#go','button#go']}]),{code:'Locator'});
     await assert.rejects(run([{action:'text',css:'#missing',fallbacks:['button']}]),{code:'Locator'});
   });
   await t.test('a write fallback requires explicit repair',async()=>{
