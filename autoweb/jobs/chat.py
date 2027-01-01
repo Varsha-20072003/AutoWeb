@@ -1,5 +1,6 @@
 """Explicitly calibrated private conversation adapters. Never guess a recipient."""
 import os
+import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -18,9 +19,12 @@ def validate_map(config):
     allowed = {"connector","account","thread","private","controls"} | ({"title","app"} if kind=="teams" else {"url"})
     require(set(config)==allowed,"Only use the fields in the local connector guide.")
     controls = config.get("controls")
-    require(kind in ("teams","web") and isinstance(controls,dict) and set(controls)==set(FIELDS)
+    required = set(FIELDS)
+    if kind=="web" and isinstance(controls,dict) and "file" in controls:
+        required.update(("file","sentFile"))
+    require(kind in ("teams","web") and isinstance(controls,dict) and set(controls)==required
             and all(isinstance(x,str) and x.strip() and len(x)<=512 for x in controls.values())
-            and len(set(controls.values()))==len(FIELDS), "Map all eight distinct conversation controls.")
+            and len(set(controls.values()))==len(required), "Map distinct controls. For web file return include both file and sentFile.")
     require(all(isinstance(config.get(k),str) and config[k].strip() for k in ("account","thread"))
             and config.get("private") is True, "Confirm a private Copilot chat and pin the exact account and conversation.")
     if kind=="teams":
@@ -145,7 +149,10 @@ class Web(Chat):
         super().__init__(config)
         from ..sync_api import Browser
         origin = web_url(config["url"])
-        self.browser = Browser(browser,headless=headless,profile=None if headless else "copilot-chat",
+        self.uploaded = None
+        self.temp = tempfile.TemporaryDirectory() if "file" in self.controls else None
+        self.outbox = Path(self.temp.name) if self.temp else None
+        self.browser = Browser(browser,upload_dir=self.outbox,headless=headless,profile=None if headless else "copilot-chat",
                                origins=[origin],strict=True,approvals={origin:["summary"]},timeout=3000,
                                launch_timeout=60000).start()
         try:
@@ -157,7 +164,11 @@ class Web(Chat):
             raise
 
     def close(self):
-        self.browser.close()
+        try:
+            self.browser.close()
+        finally:
+            if self.temp:
+                self.temp.cleanup()
 
     def one(self,key):
         item = self.page.locator(self.controls[key])
@@ -168,7 +179,13 @@ class Web(Chat):
         require(self.page.url()==self.config["url"] and
                 self.one("identity").text().strip()==self.config["account"] and
                 self.one("conversation").text().strip()==self.config["thread"] and
-                self.page.locator(self.controls["attachment"]).count()==0,BLOCKED)
+                (self.one("attachment").text().strip()==self.uploaded if self.uploaded else
+                 self.page.locator(self.controls["attachment"]).count()==0),BLOCKED)
+
+    def file_receipt(self, name):
+        self.verify()
+        loc = self.page.locator(self.controls["sentFile"])
+        return loc.count()==1 and loc.text().strip()==name
 
     def read(self):
         self.verify()

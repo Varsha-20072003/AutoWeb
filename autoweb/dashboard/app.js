@@ -365,7 +365,7 @@ async function inspect(id){
     (run.status==='running'?b('cancelRun','Stop this run',id,'danger'):'')+
     (uncertain?b('decide','I verified the outcome','resolved'):'')+
     (['review','queued'].includes(run.status)?b('decide','Cancel run','cancel','danger'):'')+
-    (['resolved','failed','expired','cancelled'].includes(run.status)?b('retry','Queue a new attempt',id):'')+
+    (!run.event?.startsWith('copilot/')&&['resolved','failed','expired','cancelled'].includes(run.status)?b('retry','Queue a new attempt',id):'')+
     (run.output&&meta.capabilities.windows?b('folder','Show folder',id):''));
   showTimeline(timeline);
 }
@@ -596,7 +596,7 @@ function copilotView(){
     <p>Manual handoff works offline. Automatic replies need a private chat and verified controls. Check with synthetic data first.</p>
     <pre>AutoWeb check A. Reply with exactly AutoWeb check B</pre>
     ${bar(controls)}<p>${c.configured.length?'Configured locally · '+e(c.configured.join(', ')):'No live connection configured.'}</p>
-    <p>Report files, SQL and account numbers stay on this computer. Only enable count sharing if your organization permits it.</p></section></div>`;
+    <p>File return is off by default. Verify the recipient and permitted data before enabling sharing.</p></section></div>`;
 }
 
 async function copilotCommand(cmd,id){
@@ -607,19 +607,47 @@ async function copilotCommand(cmd,id){
       browser:'edge',template:'SELECT account_number, balance FROM approved_view WHERE account_number IN (:accounts)'}]);
     case 'cp-doc':return download('AutoWeb-Copilot-Instructions.md',c.instructions);
     case 'cp-check':{
-      const r=await send('check',{connector:'teams'});
-      return popup('Teams check',`<p>${r.ready?'Synthetic markers verified. A real send still needs a receipt.':'Use a private pop-out with the synthetic messages. Configure verified controls or use manual handoff.'}</p><pre>${e(pretty(r))}</pre>`);
+      const r=await send('check',{connector:id||'teams'});
+      return popup('Conversation check',`<p>${r.ready?'Synthetic markers verified. A real send still needs a receipt.':'Use a private pop-out with the synthetic messages. Configure verified controls or use manual handoff.'}</p><pre>${e(pretty(r))}</pre>`);
     }
-    case 'cp-map':return popup('Private chat setup',`<p>Use the local calibration guide in docs/copilot.md. Confirm your private account, conversation and controls. Keep the configuration on this PC.</p><pre>python -m autoweb copilot setup --config chat.json</pre><p>Manual handoff needs no configuration.</p>`);
+    case 'cp-map':return popup('Private chat setup',`<p>Choose an approved private conversation. Use only identifiers you verified on this computer. Read docs/copilot.md before mapping controls.</p>
+      ${['teams','web'].map(k=>`<div class="row section"><h3>${k==='teams'?'Teams pop-out':'Edge web chat'}</h3>${badge(c.tested.includes(k)?'done':'queued',c.tested.includes(k)?'Receipt verified':c.configured.includes(k)?'Test needed':'Disconnected')}</div>
+      ${bar(b('cp-config','Set up',k)+ (c.configured.includes(k)?b('cp-check','Check controls',k)+b('cp-remove','Disconnect',k,'danger') :''))}`).join('')}
+      <p>After mapping, run the synthetic test from the installed folder only with permission to send a test message.</p><pre>python -m autoweb copilot check --connector teams --verify-return</pre>`);
+    case 'cp-config':{
+      const native=id==='teams';
+      const items=['identity','conversation','human','assistant','complete','composer','send','attachment'];
+      if(!native)items.push('file','sentFile');
+      const names=['Signed-in account','Unique private thread','Latest outgoing message','Latest Copilot reply','Reply complete','Message box','Send button','Pending attachment','File input (optional)','Latest sent filename (optional)'];
+      return popup(native?'Map Teams controls':'Map a web conversation',`
+      <p>Use a synthetic chat. Enter the exact labels for the account and conversation.</p>
+      <div class="fields"><label>Account label<input id="mapAccount"></label><label>Conversation label<input id="mapThread"></label></div>
+      ${native?'<label>Full Teams executable path<input id="mapApp"></label><label>Exact pop-out title<input id="mapTitle"></label>':'<label>Exact private conversation URL<input id="mapUrl" type="url"></label>'}
+      <h3>${native?'Windows Automation IDs':'CSS selectors'}</h3>
+      <div class="fields">${items.map((key,i)=>`<label>${names[i]}<input data-control="${key}" autocomplete="off"></label>`).join('')}</div>
+      <label><input type="checkbox" id="mapPrivate"> I verified this is a private Copilot conversation and each control has the stated role.</label>
+      <p>Saving clears earlier test receipts. No message is sent.</p>`,b('cp-save','Save local mapping',id,'primary'));
+    }
+    case 'cp-save':{
+      const config={connector:id,account:$('#mapAccount').value,thread:$('#mapThread').value,private:$('#mapPrivate').checked,
+        controls:Object.fromEntries([...modal.querySelectorAll('[data-control]')].filter(el=>el.value).map(el=>[el.dataset.control,el.value])),
+        ...(id==='teams'?{app:$('#mapApp').value,title:$('#mapTitle').value}:{url:$('#mapUrl').value})};
+      await send('configure',{connector:id,config});break;
+    }
+    case 'cp-remove':await send('disconnect',{connector:id});break;
     case 'cp-register':{
       const jobs=state.jobs.filter(x=>x.trigger.kind==='manual'&&x.enabled);
       if(!jobs.length)throw Error('Enable a manual task first. Try First report on Home.');
       return popup('Register a reviewed task',`<label>Enabled task<select id="cpJob">${jobs.map(j=>`<option value="${e(j.id)}">${e(j.name)} · ${e(j.id)}</option>`).join('')}</select></label>
       <label>Public task alias<input id="cpAlias" placeholder="daily_report"></label>
       <label>Public input alias for SQL lookups only<input id="cpInput" placeholder="reports/x.csv"></label>
+      <details><summary>Optional CSV return policy for verified Edge chats</summary>
+      <p>Uploading shares data immediately. Allow only non-sensitive columns approved for this private chat. A separate Windows attachment test and request permission are required.</p>
+      <label>Approved columns, separated by commas<input id="cpCols" placeholder="region,total"></label>
+      <label>Maximum shared rows<input type="number" id="cpMax" min="1" max="10000" value="100"></label></details>
       <p>Only register jobs you trust. Each request document includes public aliases and the lookup key and output name. Use generic names.</p>`,b('cp-add','Register','','primary'));
     }
-    case 'cp-add':await send('register',{alias:$('#cpAlias').value,id:$('#cpJob').value,source:$('#cpInput').value});break;
+    case 'cp-add':await send('register',{alias:$('#cpAlias').value,id:$('#cpJob').value,source:$('#cpInput').value,columns:$('#cpCols').value,maxRows:+$('#cpMax').value});break;
     case 'cp-forget':await send('forget',{alias:id});break;
     case 'cp-start':
       if(!aliases.length)throw Error('Register a task first.');
@@ -627,13 +655,24 @@ async function copilotCommand(cmd,id){
         <label>Maximum rounds<input id="cpRounds" type="number" min="1" max="5" value="5"></label>
         <h3>Allow these tasks for this request</h3>${aliases.map(k=>`<label><input type="checkbox" data-cp-task="${e(k)}"> ${e(k)} · ${e(jobName(c.catalog[k]))}</label>`).join('')}
         <label><input type="checkbox" id="cpSummary"> Allow status and lookup counts to be returned</label>
-        <p>Automatic mode sends this summary to the pinned chat. Manual mode shows it locally for you to review. No attachments are sent.</p>`,b('cp-begin','Start request','','primary'));
+        ${c.fileTested?Object.entries(c.sharing).map(([k,x])=>`<label><input type="checkbox" data-return-file="${e(k)}"> Share ${e(k)} via web · ${e(x.columns.join(', '))} · up to ${x.maximum} rows</label>`).join(''):''}
+        <p>Automatic mode sends a summary to the pinned chat. A CSV is uploaded only for explicitly selected file returns. Manual handoff stays local.</p>`,b('cp-begin','Start request','','primary'));
     case 'cp-begin':await send('start',{connector:$('#cpMode').value,maximum:+$('#cpRounds').value,
-        tasks:[...modal.querySelectorAll('[data-cp-task]:checked')].map(x=>x.dataset.cpTask),summary:$('#cpSummary').checked});break;
-    case 'cp-submit':return popup('Review Copilot reply',`<p>Confirm the task is correct for this request. Paste only the complete JSON object. Valid tasks enter the local queue.</p><textarea id="cpReply" rows="9" spellcheck="false" aria-label="Copilot reply"></textarea>`,b('cp-run','Verify and queue','','primary'));
+        files:[...modal.querySelectorAll('[data-return-file]:checked')].map(x=>x.dataset.returnFile),tasks:[...modal.querySelectorAll('[data-cp-task]:checked')].map(x=>x.dataset.cpTask),summary:$('#cpSummary').checked});break;
+    case 'cp-submit':return popup('Review Copilot reply',`<p>Confirm the task is correct for this request. Paste only the complete JSON object. Valid tasks enter the local queue.</p><label>Load a local JSON reply<input type="file" id="cpFile" accept=".json"></label><textarea id="cpReply" rows="9" spellcheck="false" aria-label="Copilot reply"></textarea>`,b('cp-run','Verify and queue','','primary'));
     case 'cp-run':await send('submit',{response:$('#cpReply').value});break;
     case 'cp-stop':await send('stop');break;
   }
   modal.close();
   await refresh(true);
 }
+modal.addEventListener('change',async event=>{
+  if(event.target.id!=='cpFile')return;
+  const file=event.target.files[0],reply=$('#cpReply');
+  reply.value='';
+  try{
+    if(!file||file.size>16384||!file.name.toLowerCase().endsWith('.json'))throw Error();
+    reply.value=await file.text();
+    reply.focus();
+  }catch{if($('#poperror'))$('#poperror').textContent='Choose a JSON reply up to 16 KiB.'}
+});

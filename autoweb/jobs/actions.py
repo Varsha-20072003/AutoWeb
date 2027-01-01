@@ -364,6 +364,10 @@ def execute(store, ident):
         summary = f"Completed {completed} step" + ("" if completed==1 else "s")
         if skipped:
             summary += f", skipped {skipped}"
+        if output and (run["event"] or "").startswith("copilot/") and output.suffix.lower() in (".csv",".xlsx"):
+            sha = digest(output)
+            with store.db() as db:
+                db.execute("INSERT INTO artifacts VALUES(?,?)",(ident,sha))
         store.finish(ident,"done",summary+".",output or folder)
     except Exception as exc:
         message = str(exc) if type(exc) is ValueError and _internal_message(exc) else (

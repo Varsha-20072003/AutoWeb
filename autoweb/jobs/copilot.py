@@ -9,7 +9,7 @@ import secrets
 import threading
 import time
 
-from . import chat, desktop
+from . import chat, desktop, returns
 from .model import VERSION, encode, fingerprint, home, integer, require
 from .store import Store, digest, regular
 
@@ -62,7 +62,7 @@ def instruction(state):
             "\n\nFinish example\n\n" + encode(envelope(state["request"],1)) + "\n")
 
 
-def register(store, alias, ident, source=""):
+def register(store, alias, ident, source="", columns=None, maximum=100):
     require(isinstance(alias,str) and re.fullmatch(ALIAS,alias),"Choose a short public task alias.")
     job = store.job(ident)
     require(job["trigger"]["kind"]=="manual" and all(s["op"] in LOCAL for s in job["steps"]),
@@ -85,7 +85,8 @@ def register(store, alias, ident, source=""):
     else:
         require(not source, "Input aliases apply only to a lookup.")
         steps = workflow(alias)
-    return dict(id=ident, revision=fingerprint(job), sha=sha, version=VERSION, steps=steps)
+    return dict(id=ident, revision=fingerprint(job), sha=sha, version=VERSION, steps=steps,
+                sharing=returns.permission(job,columns,maximum))
 
 
 def catalog(store):
@@ -108,6 +109,7 @@ class Assistant:
         self.bindings = {}
         self.cancelled = threading.Event()
         self.thread = None
+        self.inflight = False
         with self.store.db() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS conversations(
                        request TEXT PRIMARY KEY, updated REAL, state TEXT)""")
@@ -136,7 +138,12 @@ class Assistant:
         with self.r.lock:
             if self.state["phase"] in ("queued","review","running"):
                 self.progress()
-            return dict(self.state, catalog={k:v["id"] for k,v in catalog(self.store).items()},
+            entries = catalog(self.store)
+            configs = [self.store.setting("chat-"+k) for k in ("teams","web")]
+            return dict(self.state, catalog={k:v["id"] for k,v in entries.items()},
+                        sharing={k:v["sharing"] for k,v in entries.items() if v.get("sharing")},
+                        tested=[c["connector"] for c in configs if c and verified(self.store,c)],
+                        fileTested=bool(configs[1] and verified(self.store,configs[1],file=True)),
                         configured=[k for k in ("teams","web") if self.store.setting("chat-"+k)],
                         instructions=instruction(self.state) if self.state.get("tasks") else "")
 
@@ -165,25 +172,32 @@ class Assistant:
             entries = catalog(self.store)
             require(isinstance(aliases,list) and 1<=len(aliases)<=20 and len(set(aliases))==len(aliases)
                     and all(k in entries for k in aliases), "Select the tasks allowed for this request.")
+            require(len({entries[k]["id"] for k in aliases})==len(aliases),
+                    "Choose a task only once, even if it has several aliases.")
             self.bindings = {k:entries[k] for k in aliases}
+            files = options.get("files") or []
+            require(isinstance(files,list) and all(k in aliases and entries[k].get("sharing") for k in files),
+                    "Register each file return and its permitted columns locally first.")
             summary = options.get("summary") is True
             tasks = {}
             for alias, entry in self.bindings.items():
                 checked(self.store,entry)
                 tasks[alias] = entry["steps"]+[dict(operation="return_result",
-                                                format="approved_summary" if summary else "local_only")]
+                                                format="approved_csv" if alias in files else "approved_summary" if summary else "local_only")]
             auto = connector!="manual"
             config = self.store.setting("chat-"+connector) if auto else None
             require(not auto or not any(w.desktop for w in self.r.workers.values()),
                     "Wait for desktop automation to finish.")
             require(not auto or (config and summary),
                     "Configure a private connector and allow summary return, or choose manual handoff.")
+            require(not files or (connector=="web" and verified(self.store,config,file=True)),
+                    "File return requires a verified web attachment pilot.")
             require(not auto or verified(self.store,config),
                     "Verify a synthetic return using copilot check --verify-return before enabling this conversation.")
             self.cancelled = threading.Event()
             request = secrets.token_hex(10)
             self.state = dict(request=request,workspace=workspace,connector=connector,maximum=maximum,
-                              round=1, tasks=tasks,used=[],receipts=[],summary=summary,packet="",rid="",
+                              round=1, tasks=tasks,files=files,used=[],receipts=[],summary=summary,packet="",rid="",
                               phase="connecting" if auto else "waiting",
                               message="Verifying synthetic messages." if auto else "Waiting for a complete response.")
             self.save()
@@ -210,8 +224,22 @@ class Assistant:
             binding = self.bindings[alias]
             require(catalog(self.store).get(alias)==binding,"Task permission changed.")
             job = checked(self.store,binding)
+            require(not self.inflight, "A response is already being validated.")
+            self.inflight = True
+        # Hash large inputs outside the emergency stop lock. Store.queue checks the
+        # digest again at claim time through the worker's staged copy.
+        try:
+            sha = digest(job["source"]) if job.get("source") else ""
+        finally:
+            with self.r.lock:
+                self.inflight = False
+        with self.r.lock:
+            require(s is self.state and s["phase"]=="waiting" and not self.cancelled.is_set()
+                    and not self.store.setting("paused") and s["round"]==obj["round"],
+                    "The session changed during review.")
+            require(sha==binding["sha"], "The registered input changed. Review it locally.")
             event = "copilot/"+s["request"]+"/"+str(s["round"])
-            rid = self.store.queue(job["id"],event=event,expected=job,expected_sha=binding["sha"])
+            rid = self.store.queue(job["id"],event=event,expected=job,expected_sha=binding["sha"],prechecked=sha)
             require(rid,"This task has outstanding work. Check the queue and approvals.")
             self.save(rid=rid, phase=self.store.get(rid)["status"],used=s["used"]+[alias],packet="",
                       message="Follow this task in History. Check Approvals if required.")
@@ -231,6 +259,8 @@ class Assistant:
         last = s["round"]>=s["maximum"] or len(s["used"])>=len(s["tasks"])
         result = dict(protocol=PROTOCOL,request=s["request"],round=s["round"],status="done",
                       task=s["used"][-1],next=None if last else s["round"]+1)
+        if result["task"] in s.get("files",[]):
+            result["attachment"] = "approved_csv"
         if s["summary"]:
             with self.store.db() as db:
                 row = db.execute("SELECT counts FROM totals WHERE run=?", (s["rid"],)).fetchone()
@@ -301,13 +331,20 @@ class Assistant:
                     pending = None
                 elif phase=="sending":
                     packet = self.state["packet"]
-                    channel.send(packet,snapshot,current)
+                    alias = self.state["used"][-1]
+                    sent_file = None
+                    if alias in self.state["files"]:
+                        require(verified(self.store,config,file=True),chat.BLOCKED)
+                        sent_file = returns.send_file(channel,packet,snapshot,current,store=self.store,
+                                                      rid=self.state["rid"],policy=self.bindings[alias]["sharing"])
+                    else:
+                        channel.send(packet,snapshot,current)
                     for _ in range(20):
                         if stop.wait(.5):
                             return
                         require(current(),chat.BLOCKED)
                         reading = channel.read()
-                        if reading["human"]==packet and not reading["draft"]:
+                        if reading["human"]==packet and not reading["draft"] and (not sent_file or channel.file_receipt(sent_file)):
                             break
                     else:
                         raise ValueError("Unconfirmed send.")
@@ -333,7 +370,20 @@ class Assistant:
 
     def dispatch(self,data):
         op = data.get("op","status")
+        if op in ("configure","disconnect"):
+            with self.r.lock:
+                require(self.state["phase"] not in ACTIVE,"Stop the session before changing connections.")
+                kind = data.get("connector")
+                require(kind in ("teams","web"),"Choose Teams or Edge.")
+                config = data["config"] if op=="configure" else {}
+                if op=="configure":
+                    chat.validate_map(config)
+                    require(config["connector"]==kind,"Choose the correct connector.")
+                self.store.setting("chatReceipt-"+kind,{})
+                self.store.setting("chat-"+kind,config)
+                return self.status()
         if op=="check":
+            require(not self.live,"Finish the current live session before running another check.")
             return check(self.store,data.get("connector","teams"))
         if op=="start":
             return self.start(data)
@@ -349,26 +399,31 @@ class Assistant:
                 if op=="forget":
                     entries.pop(alias,None)
                 else:
-                    entries[alias] = register(self.store,alias,data["id"],data.get("source",""))
+                    entries[alias] = register(self.store,alias,data["id"],data.get("source",""),
+                                              data.get("columns"),data.get("maxRows",100))
                 self.store.setting("copilotCatalog",entries)
         else:
             require(op=="status","Unknown Copilot operation.")
         return self.status()
 
 
-def verified(store,config):
+def verified(store,config,file=False):
     receipt = store.setting("chatReceipt-"+config["connector"])
-    return (receipt and receipt.get("pin")==fingerprint([VERSION,config]) and
+    return (receipt and (not file or receipt.get("file") is True) and receipt.get("pin")==fingerprint([VERSION,config]) and
             0<=time.time()-receipt["at"]<7*86400)
 
 
-def check(store,kind,verify_return=False):
+def check(store,kind,verify_return=False,verify_file=False):
     require(kind in ("manual","teams","web"),"Unknown connector.")
     if kind=="manual":
         return dict(ready=True,automatic=False)
     config = store.setting("chat-"+kind)
     if not config:
         return chat.discover() if kind=="teams" else dict(ready=False,configured=False)
+    if verify_file:
+        require(kind=="web" and "file" in config["controls"] and os.name=="nt" and desktop.unlocked(),
+                "Use a calibrated web map on an unlocked Windows pilot for attachment verification.")
+        verify_return = True
     channel = None
     try:
         channel = chat.open_chat(config)
@@ -379,13 +434,20 @@ def check(store,kind,verify_return=False):
             store.setting(key,dict(pending=True))
             probe = "AutoWeb synthetic receipt "+secrets.token_hex(8)
             before = dict(human=chat.SAMPLE,assistant=chat.ANSWER,complete=True,draft="")
-            channel.send(probe,before,lambda: os.name!="nt" or desktop.unlocked())
+            def ready():
+                return (os.name!="nt" or desktop.unlocked()) and store.setting("chat-"+kind)==config
+            sent_file = None
+            if verify_file:
+                sent_file = returns.send_file(channel,probe,before,ready)
+            else:
+                channel.send(probe,before,ready)
             for _ in range(20):
                 time.sleep(.5)
                 reading = channel.read()
-                if reading["human"]==probe and not reading["draft"]:
-                    store.setting(key,dict(pin=fingerprint([VERSION,config]),at=time.time()))
+                if reading["human"]==probe and not reading["draft"] and (not sent_file or channel.file_receipt(sent_file)):
+                    store.setting(key,dict(pin=fingerprint([VERSION,config]),at=time.time(),file=verify_file))
                     result["receipt"] = True
+                    result["attachmentsAllowed"] = verify_file
                     return result
             raise ValueError("Check the synthetic receipt.")
         return result
@@ -416,8 +478,8 @@ def api(op, **options):
 
 
 class CopilotSession:
-    def __init__(self, connector="teams", workspace="default", max_rounds=5, *, tasks=None, summary=False):
-        self.options = dict(connector=connector,workspace=workspace,maximum=max_rounds,tasks=tasks,summary=summary)
+    def __init__(self, connector="teams", workspace="default", max_rounds=5, *, tasks=None, summary=False, files=None):
+        self.options = dict(connector=connector,workspace=workspace,maximum=max_rounds,tasks=tasks,summary=summary,files=files)
 
     def connect(self):
         status = api("status")
@@ -426,7 +488,7 @@ class CopilotSession:
         return status
 
     def start(self, tasks=None):
-        return api("start",**{**self.options,"tasks":tasks or self.options["tasks"]})
+        return api("start",**{**self.options,"tasks":self.options["tasks"] if tasks is None else tasks})
 
     def status(self):
         return api("status")
@@ -449,8 +511,10 @@ def main(argv):
         p = sub.add_parser(cmd)
         p.add_argument("--connector",choices=["manual","teams","web"],default="teams")
         if cmd=="check":
+            p.add_argument("--verify-file",action="store_true",help="Send one synthetic CSV in the calibrated web chat on Windows")
             p.add_argument("--verify-return",action="store_true",help="Send one synthetic nonce in the calibrated private chat")
         if cmd=="start":
+            p.add_argument("--files",nargs="+",help="Explicitly return permitted columns for these registered tasks")
             p.add_argument("--tasks",nargs="+",required=True)
             p.add_argument("--summary",action="store_true")
             p.add_argument("--maximum",type=int,default=5)
@@ -459,6 +523,8 @@ def main(argv):
     p.add_argument("alias")
     p.add_argument("id")
     p.add_argument("--source",default="")
+    p.add_argument("--columns")
+    p.add_argument("--max-rows",dest="maxRows",type=int,default=100)
     sub.add_parser("forget").add_argument("alias")
     sub.add_parser("submit").add_argument("file",type=Path)
     args = vars(parser.parse_args(argv))
@@ -469,6 +535,7 @@ def main(argv):
         if config:
             settings = decode(regular(config).read_text(encoding="utf-8-sig"))
             chat.validate_map(settings)
+            store.setting("chatReceipt-"+settings["connector"],{})
             store.setting("chat-"+settings["connector"],settings)
         print("In a private test conversation, send this synthetic message and leave the completed reply visible.")
         print(chat.SAMPLE)
@@ -476,13 +543,13 @@ def main(argv):
         print("Manual mode works without any chat permissions. See docs/copilot.md.")
         return
     if op=="check":
-        if args["verify_return"]:
+        if args["verify_return"] or args["verify_file"]:
             require(args["connector"]!="manual" and Store().setting("chat-"+args["connector"]),
                     "Configure a private Teams or Edge connector first.")
         if args["verify_return"] and args["connector"]=="teams":
             print("Keep the approved Teams pop-out in the foreground. Sending one synthetic receipt in 5 seconds.",flush=True)
             time.sleep(5)
-        result = check(Store(),args["connector"],args["verify_return"])
+        result = check(Store(),args["connector"],args["verify_return"],args["verify_file"])
     else:
         if op=="submit":
             path = regular(args.pop("file"))

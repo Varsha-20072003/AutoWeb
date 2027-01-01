@@ -1,6 +1,6 @@
 # Copilot in AutoWeb Studio
 
-Use an approved private Copilot conversation to choose among tasks saved on this PC. No model API, key, extension, pip package or PowerShell process is involved. Start with manual handoff. The Teams and Edge connectors are pilots. They need locally verified controls, a working sign-in and organizational permission. An enterprise label alone does not establish permission to share anything.
+Use an approved private Copilot conversation to choose among tasks saved on this PC. No model API, key, extension, pip package or PowerShell process is involved. Start with manual handoff. The Teams and Edge connectors are pilots. Studio’s **Connect a chat** form can store a private mapping and revoke it later. They need locally verified controls, a working sign-in and organizational permission. An enterprise label alone does not establish permission to share anything.
 
 ## Try a report without connecting any account
 
@@ -10,6 +10,8 @@ Use an approved private Copilot conversation to choose among tasks saved on this
 4. Choose **Download instructions**. For an offline rehearsal, open the Markdown file and copy its single execute JSON object. For a real chat, review the document, share it, then send the prefix shown in Studio followed by your goal, for example “make my sample report”.
 5. Choose **Review reply**, paste just the object and verify it. Open **View run** to find the result. Only a registered task can enter the queue. Each task can run once in a request, with five rounds at most.
 6. Start a new request for the next task. Remove unused registrations. **Stop session** cancels its pending job and interrupts its active worker. Check interrupted runs in **Approvals** before taking further action.
+
+Use **Review reply → Load a local JSON reply** to inspect a saved response before queueing it. A disconnected chat cannot silently switch to this path. Start a new manual request after inspecting any interrupted job.
 
 The [base instructions](AutoWeb-Copilot-Instructions.md) contain the rules. Share the generated request document for the current request. It adds the request ID, task and input aliases, the lookup key and workbook name. Keep those names generic. Review the document before sharing. Do not share the local workspace, configuration or reports by default.
 
@@ -88,7 +90,24 @@ python -m autoweb copilot check --connector teams --verify-return
 
 A verified receipt is valid for seven days on this exact map and release. Inspect the conversation and draft if the outcome is uncertain. Do not retry an unconfirmed send. Send the original synthetic check message again and leave the answer visible before starting a live session. Use **New request**, choose the verified connector and explicitly enable summary return if permitted. Wait for the verified status. Share the instructions with the first request, using the exact prefix in Studio. Keep the Teams window in the foreground for a send. A different conversation, incomplete reply, changed draft or missing receipt can prevent progress. An idle reply wait expires after 30 minutes.
 
-A return includes the public alias, request ID, round, completion status, next round and optional lookup counts. The next reply can select another authorized task. Raw SQL, file paths, report rows and attachments are excluded. Arbitrary scripts, model-generated SQL, direct desktop control, uploads and new workflows require separate human review outside the chat. Stored maps, approvals, jobs, file hashes and run history are local. Protect the workspace with normal user access controls.
+A return includes the public alias, request ID, round, completion status, next round and optional lookup counts. The next reply can select another authorized task. Summary mode excludes raw SQL, file paths, report rows and attachments. Arbitrary scripts, model-generated SQL, direct desktop control and new workflows require separate human review outside the chat. Stored maps, approvals, jobs, file hashes and run history are local. Protect the workspace with normal user access controls.
+
+## Optional CSV return to a private web chat
+
+Keep file return off for normal use. Uploading a file already shares it, even if Send later fails. A column list cannot identify confidential values. Only use an approved test account and synthetic data until your Windows and organization checks have passed. Teams remains summary-only.
+
+1. In **Connect a chat → Edge web chat**, map all eight roles and two additional selectors. Use **File input** for the unique upload control and **Latest sent filename** for the attachment on your latest confirmed outgoing message. The JSON keys are file and sentFile inside controls. Verify the draft attachment selector is absent before upload and displays exactly the uploaded filename afterward.
+2. On an unlocked Windows pilot, send the synthetic check message. Only if authorized to upload a tiny synthetic CSV and send one message, run the following in the installed folder.
+
+```cmd
+python -m autoweb copilot check --connector web --verify-file
+```
+
+3. Check both receipt and attachmentsAllowed. The file test grants a seven-day capability for this map and version. A summary-only return test replaces that capability. Editing the mapping or disconnecting clears its receipt.
+4. Register a task ending in CSV export or a single lookup. Expand **Optional CSV return policy**, choose a small set of approved column names and a hard row cap. Use a synthetic First report variant with region and amount and a CSV export for rehearsal.
+5. Start a new verified web request. Confirm the recipient locally and opt in to the specific file return. The default is off, even with a tested map. Only a new CSV projection from this run is eligible. The input, original workbook, SQL and other columns stay local. AutoWeb checks the worker's output digest, the draft and the destination again, then requires both the message and filename to appear. An unknown outcome requires manual inspection.
+
+Outputs must be under 8 MiB before projection, at most 2 MiB after projection, and at most 10,000 rows. The runner rejects excess rows instead of silently truncating them. Command line registration supports --columns region,amount --max-rows 100. Add --files followed by the selected aliases to a web start command with --summary. Never use work records for a capability test.
 
 ## Scripted control
 

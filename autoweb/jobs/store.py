@@ -129,6 +129,7 @@ class Store:
             CREATE INDEX IF NOT EXISTS run_finish ON runs(status,finished);
             CREATE INDEX IF NOT EXISTS recent_runs ON runs(created DESC);
             CREATE TABLE IF NOT EXISTS grants(approval TEXT PRIMARY KEY, job TEXT);
+            CREATE TABLE IF NOT EXISTS artifacts(run TEXT PRIMARY KEY, sha TEXT);
             CREATE TABLE IF NOT EXISTS totals(run TEXT PRIMARY KEY, counts TEXT);
             CREATE TABLE IF NOT EXISTS timeline(
               run TEXT, step INTEGER, action TEXT, start REAL, end REAL, PRIMARY KEY(run,step));
@@ -217,7 +218,7 @@ class Store:
             require(row, "Unknown run.")
             return dict(row)
 
-    def queue(self, ident, source=None, event=None, *, expected=None, now=None, expected_sha=None):
+    def queue(self, ident, source=None, event=None, *, expected=None, now=None, expected_sha=None, prechecked=None):
         job = self.job(ident)
         if expected:
             require(job == expected, "Job changed during scheduling.")
@@ -242,7 +243,12 @@ class Store:
             raise ValueError("The prerequisite produced no available input file.")
         if source and ops & {"python", "sql"}:
             require(regular(source).stat().st_size <= 512 * 1024, "Choose a script under 512 KiB for review.")
-        sha = digest(source) if source else ""
+        if prechecked is not None:
+            require(event and event.startswith("copilot/") and prechecked==expected_sha,
+                    "Only use prechecked bytes for an exact registered request.")
+            sha = prechecked
+        else:
+            sha = digest(source) if source else ""
         if source and job["trigger"]["kind"] == "watch" and event is None:
             event = "inbox/" + sha
         require(expected_sha is None or sha == expected_sha, "The registered input changed. Review it locally.")
@@ -391,9 +397,11 @@ class Store:
     def retry(self, ident):
         row = self.get(ident)
         require(row["status"] in ("failed","resolved","cancelled","expired"), "Resolve the outcome first.")
+        require(not (row["event"] or "").startswith("copilot/"),
+                "Start a fresh Copilot request after checking the outcome.")
         job = json.loads(row["spec"])
         require(not row["source"] or digest(row["source"])==row["sha"], "File changed. Submit a fresh run.")
-        return self.queue(row["job"],row["source"] or None,"retry/"+ident,expected=job)
+        return self.queue(row["job"],row["source"] or None,"retry/"+ident,expected=job,expected_sha=row["sha"])
 
     def prune(self, days, now=None):
         """Remove only terminal run history and staging copies. Keep outputs and duplicate markers."""
@@ -407,6 +415,7 @@ class Store:
                 path = self.root/"Processing"/row["id"]
                 if path.is_dir() and not path.is_symlink():
                     shutil.rmtree(path)
+                db.execute("DELETE FROM artifacts WHERE run=?",(row["id"],))
                 db.execute("DELETE FROM totals WHERE run=?",(row["id"],))
                 db.execute("DELETE FROM timeline WHERE run=?",(row["id"],))
                 db.execute("""UPDATE runs SET status='archived',spec='{}',source='',message='',output='',
