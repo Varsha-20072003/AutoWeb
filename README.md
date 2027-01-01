@@ -6,7 +6,23 @@ Drive a locally installed Chrome or Edge browser from Python or JavaScript. One 
 
 ### Current three-note release
 
-See the [published Windows guide](https://github.com/Varsha-20072003/AutoWeb/blob/main/docs/start-here.md) for the verified release checksum and install, update and verification commands. The same commands are in [Notepad 1](https://aiaska.me/autoweb1) under **Main**. Check the version before updating. Keep scripts and user files outside the managed installation.
+[AutoWeb 4.0.0-rc.1 · 133 files · release commit 8d474d8](https://github.com/Varsha-20072003/AutoWeb/commit/8d474d8507e36a3bf8b29da9cdf6b404e972f505)
+
+**Trusted release SHA-256**
+
+```text
+6d5499cd428451fd3517ebc465c656de1f8258ac1d69d65fba3a2f76f4bf74f8
+```
+
+For an existing installation, finish running tasks and exit the runner. Use CMD in the outer folder containing `setup.py`. Run one command at a time and launch Studio only after verification succeeds.
+
+```cmd
+python setup.py update --sha256 6d5499cd428451fd3517ebc465c656de1f8258ac1d69d65fba3a2f76f4bf74f8
+python setup.py verify --sha256 6d5499cd428451fd3517ebc465c656de1f8258ac1d69d65fba3a2f76f4bf74f8
+AutoWeb\tools\Start-AutoWeb.bat
+```
+
+Keep your outer installer if it is version 3.1 or newer. For an older installer, replace just the outer [setup.py](https://github.com/Varsha-20072003/AutoWeb/blob/8d474d8507e36a3bf8b29da9cdf6b404e972f505/setup.py). For a first install, follow the [installation steps](docs/start-here.md#1-update-or-install). The digest above identifies the published package at its release commit. Later documentation edits on `main` do not change that package.
 
 ## What's new in the release candidate
 
