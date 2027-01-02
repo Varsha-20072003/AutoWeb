@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dispatch desk • AutoWeb practice site</title>
+<style>
+* { box-sizing:border-box }
+body {margin:0; color:#112e44; background:#e7eee9; font:20px/1.5 system-ui,sans-serif}
+header {height:80px; background:#122e41; color:white; display:flex; align-items:center; padding:0 6%; gap:14px}
+header span {margin-left:auto; color:#99f0c3; font-size:16px}
+main {margin:6vh auto; padding:32px 48px; width:min(88%,740px); background:white; border:1px solid #cadbd4; border-radius:18px; box-shadow:0 14px 40px #122e410a}
+h1 {margin:0; font-size:40px; letter-spacing:-1px}
+p {margin:7px 0 28px; color:#42576b}
+label {display:block; font-weight:600; font-size:16px}
+form {display:flex; gap:12px; margin:8px 0 20px; flex-wrap:wrap}
+button,input {border-radius:9px; border:2px solid #8aa29c; color:inherit; font:inherit; padding:12px 20px; min-width:0}
+input {flex:1; width:100%}
+button {background:#14694e; border-color:#14694e; color:white; cursor:pointer}
+section {padding:18px; background:#edfaf3; color:#0d5838; border-radius:10px; min-height:70px}
+small {color:#537568; font-size:14px}
+</style>
+<header><svg width="36" height="36" viewBox="0 0 36 36" fill="none" stroke="#b0f8ca" stroke-width="2.6" stroke-linejoin="round"><path d="m3 10 15-7 15 7v16l-15 7-15-7zM3 10l15 8 15-8M18 18v15M10 7l16 7"/></svg><b>Dispatch desk</b><span>Local practice site</span></header>
+<main>
+<h1>Track a shipment</h1>
+<p>Use a practice reference to check its status.</p>
+<label for="ref">Shipment reference</label>
+<form><input id="ref" autocomplete="off" required placeholder="Try 007"><button id="find">Find shipment</button></form>
+<section role="status">Waiting for a reference</section>
+<small>Fictional shipments • No information leaves this page</small>
+</main>
+<script>
+const statusBox=document.querySelector('section');
+let timer;
+document.querySelector('form').addEventListener('submit',event=>{
+  event.preventDefault();
+  clearTimeout(timer);
+  const key=document.querySelector('#ref').value.trim();
+  statusBox.textContent='Looking up reference…';
+  timer=setTimeout(()=>{
+    const result=document.createElement('strong');
+    result.id='status';
+    result.textContent=key==='007'?'Ready for pickup':key==='008'?'In transit':'Unknown reference';
+    statusBox.replaceChildren(result);
+  },700);
+});
+</script>
+</html>

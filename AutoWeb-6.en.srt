@@ -1,0 +1,1561 @@
+1
+00:00:00,000 --> 00:00:02,200
+Welcome to AutoWeb.
+
+2
+00:00:02,200 --> 00:00:05,480
+By the end of this lesson, you'll have a
+working Excel report,
+
+3
+00:00:05,480 --> 00:00:09,520
+and you'll know how to check it before it runs
+on a schedule.
+
+4
+00:00:09,520 --> 00:00:14,440
+We'll use Studio without code, run a Python
+script against a practice website,
+
+5
+00:00:14,440 --> 00:00:17,080
+and give Copilot a specific task.
+
+6
+00:00:17,080 --> 00:00:20,960
+Then we'll plan a SQL export, and handle
+missed runs.
+
+7
+00:00:20,960 --> 00:00:23,440
+On Windows, open Command Prompt.
+
+8
+00:00:23,440 --> 00:00:26,560
+Type python --version.
+
+9
+00:00:26,560 --> 00:00:28,560
+Then check Node the same way.
+
+10
+00:00:28,560 --> 00:00:31,360
+You'll need Python 3.10 or later,
+
+11
+00:00:31,360 --> 00:00:36,600
+Node 22.4 or later, and an approved Edge or
+Chrome installation.
+
+12
+00:00:36,600 --> 00:00:40,160
+There's no pip or npm install for AutoWeb.
+
+13
+00:00:40,160 --> 00:00:44,800
+If either command fails, check your
+organization's approved software list.
+
+14
+00:00:44,800 --> 00:00:48,000
+If automation is blocked, ask your
+administrator.
+
+15
+00:00:48,000 --> 00:00:52,240
+Leave security settings and managed extensions
+in place.
+
+16
+00:00:52,240 --> 00:00:55,720
+Make a folder called AutoWeb in a permitted
+location.
+
+17
+00:00:55,720 --> 00:00:57,880
+We'll call this the outer folder.
+
+18
+00:00:57,880 --> 00:01:01,200
+Inside it, keep the installer and your own
+files.
+
+19
+00:01:01,200 --> 00:01:05,520
+The installer creates a second AutoWeb folder
+for the program.
+
+20
+00:01:05,520 --> 00:01:08,520
+Open the AutoWeb repository on GitHub.
+
+21
+00:01:08,520 --> 00:01:10,480
+Choose Start here on Windows.
+
+22
+00:01:10,480 --> 00:01:13,280
+Take the setup file from the linked release.
+
+23
+00:01:13,280 --> 00:01:18,720
+Use Download raw file, or save the raw Python
+source as setup.py.
+
+24
+00:01:18,720 --> 00:01:21,680
+Turn on file name extensions in Explorer.
+
+25
+00:01:21,680 --> 00:01:26,200
+Check that the file ends in .py, with no extra
+.txt.
+
+26
+00:01:26,200 --> 00:01:30,760
+In the outer folder's address bar, type CMD
+and press Enter.
+
+27
+00:01:30,760 --> 00:01:34,440
+Run the directory command to check your
+location.
+
+28
+00:01:34,440 --> 00:01:37,600
+Copy the complete command from the current
+guide.
+
+29
+00:01:37,600 --> 00:01:41,240
+Its 64-character digest identifies the
+release.
+
+30
+00:01:41,240 --> 00:01:44,120
+Compare it with the release commit on GitHub.
+
+31
+00:01:44,120 --> 00:01:47,680
+The separate notepad password unlocks the
+three parts.
+
+32
+00:01:47,680 --> 00:01:50,200
+Never enter your work password.
+
+33
+00:01:50,200 --> 00:01:53,040
+On a new machine, run the install line.
+
+34
+00:01:53,040 --> 00:01:56,040
+Enter the notepad password at the hidden
+prompt.
+
+35
+00:01:56,040 --> 00:01:57,960
+Nothing appears as you type.
+
+36
+00:01:57,960 --> 00:02:01,960
+The installer fetches all three parts and
+verifies the files.
+
+37
+00:02:01,960 --> 00:02:05,080
+Leave the encoded release tabs untouched.
+
+38
+00:02:05,080 --> 00:02:07,840
+If you've installed before, finish open work
+
+39
+00:02:07,840 --> 00:02:10,720
+and exit the runner from Settings or the tray.
+
+40
+00:02:10,720 --> 00:02:12,840
+Back up your workspace and scripts.
+
+41
+00:02:12,840 --> 00:02:15,120
+Choose update instead of install.
+
+42
+00:02:15,120 --> 00:02:20,400
+An outer installer from version 3.1 or later
+can use this command.
+
+43
+00:02:20,400 --> 00:02:22,960
+Run verify with the same digest.
+
+44
+00:02:22,960 --> 00:02:27,440
+For this preview, look for 157 verified files.
+
+45
+00:02:27,440 --> 00:02:29,320
+If verification fails, stop.
+
+46
+00:02:29,320 --> 00:02:32,040
+Check the folder and version,
+
+47
+00:02:32,040 --> 00:02:35,680
+and compare the digest again before doing
+anything else.
+
+48
+00:02:35,680 --> 00:02:38,280
+Now run the launcher from the outer folder,
+
+49
+00:02:38,280 --> 00:02:41,800
+or double click Start-AutoWeb in the inner
+tools folder.
+
+50
+00:02:41,800 --> 00:02:44,840
+This opens a local website called Studio.
+
+51
+00:02:44,840 --> 00:02:47,120
+Keep its private address to yourself.
+
+52
+00:02:47,120 --> 00:02:50,440
+You can use the same shortcut every morning.
+
+53
+00:02:50,440 --> 00:02:54,680
+This is the real Studio dashboard running with
+practice data.
+
+54
+00:02:54,680 --> 00:02:56,480
+Home is your starting point.
+
+55
+00:02:56,480 --> 00:02:58,120
+Create builds a task.
+
+56
+00:02:58,120 --> 00:03:00,480
+Automations holds saved tasks.
+
+57
+00:03:00,480 --> 00:03:02,080
+Activity tracks runs.
+
+58
+00:03:02,080 --> 00:03:03,760
+Reports holds results.
+
+59
+00:03:03,760 --> 00:03:06,280
+Settings controls the runner.
+
+60
+00:03:06,280 --> 00:03:08,200
+Choose Check my computer.
+
+61
+00:03:08,200 --> 00:03:13,280
+This demonstration runs on Linux, so Windows
+controls are unavailable here.
+
+62
+00:03:13,280 --> 00:03:15,920
+On your laptop, review any warnings.
+
+63
+00:03:15,920 --> 00:03:20,160
+The silent and visible browser tests open
+temporary blank pages.
+
+64
+00:03:20,160 --> 00:03:22,640
+Test each mode separately.
+
+65
+00:03:22,640 --> 00:03:25,280
+Select Create and then Try a recipe.
+
+66
+00:03:25,280 --> 00:03:30,040
+You can do this without a database, a work
+file, or a Copilot account.
+
+67
+00:03:30,040 --> 00:03:32,840
+We'll use the built-in regional summary.
+
+68
+00:03:32,840 --> 00:03:37,680
+Leave the file name as regional.xlsx, and the
+minimum at one.
+
+69
+00:03:37,680 --> 00:03:40,680
+This minimum is a check on the number of rows.
+
+70
+00:03:40,680 --> 00:03:42,640
+Choose Review steps.
+
+71
+00:03:42,640 --> 00:03:46,520
+Our recipe loads three sample rows, checks the
+columns,
+
+72
+00:03:46,520 --> 00:03:49,760
+saves local progress, and writes an Excel
+workbook.
+
+73
+00:03:49,760 --> 00:03:52,560
+Use Preview to see what runs, where the output
+goes,
+
+74
+00:03:52,560 --> 00:03:55,800
+and whether anyone needs to be present.
+
+75
+00:03:55,800 --> 00:03:57,480
+Check the trigger first.
+
+76
+00:03:57,480 --> 00:04:00,280
+Manual means this only starts on request.
+
+77
+00:04:00,280 --> 00:04:03,560
+Check the output name, the steps, and any
+permissions.
+
+78
+00:04:03,560 --> 00:04:06,360
+Close Preview and choose Save task.
+
+79
+00:04:06,360 --> 00:04:08,280
+Choose Save for testing.
+
+80
+00:04:08,280 --> 00:04:10,200
+This keeps automatic runs off.
+
+81
+00:04:10,200 --> 00:04:13,720
+A supervised test still performs real actions,
+
+82
+00:04:13,720 --> 00:04:17,400
+so start with practice data and review
+anything that could submit,
+
+83
+00:04:17,400 --> 00:04:19,840
+send, or change a record.
+
+84
+00:04:19,840 --> 00:04:22,720
+In Automations, find Regional summary.
+
+85
+00:04:22,720 --> 00:04:24,000
+Choose Test.
+
+86
+00:04:24,000 --> 00:04:27,800
+Check the task once more, then choose Queue
+supervised test.
+
+87
+00:04:27,800 --> 00:04:31,320
+Studio moves to Activity while the runner
+works.
+
+88
+00:04:31,320 --> 00:04:33,240
+Look for a completed run.
+
+89
+00:04:33,240 --> 00:04:36,320
+If a task needs your attention, check
+Approvals
+
+90
+00:04:36,320 --> 00:04:39,000
+and read the action before accepting it.
+
+91
+00:04:39,000 --> 00:04:43,840
+Don't press Run again just because a browser
+or download is taking time.
+
+92
+00:04:43,840 --> 00:04:45,320
+Open Reports.
+
+93
+00:04:45,320 --> 00:04:47,760
+Choose Preview beside Regional summary.
+
+94
+00:04:47,760 --> 00:04:52,880
+This gives you a quick check before you
+download a copy or rely on the result.
+
+95
+00:04:52,880 --> 00:04:55,080
+There should be three data rows.
+
+96
+00:04:55,080 --> 00:04:57,320
+Two belong to North and one to South.
+
+97
+00:04:57,320 --> 00:05:00,120
+Check the amounts, then close the preview.
+
+98
+00:05:00,120 --> 00:05:03,880
+If the data looks wrong, fix the task and test
+again.
+
+99
+00:05:03,880 --> 00:05:07,080
+Choose File options, then Download a copy.
+
+100
+00:05:07,080 --> 00:05:09,680
+The original stays in the run folder.
+
+101
+00:05:09,680 --> 00:05:12,320
+You can also archive a verified copy,
+
+102
+00:05:12,320 --> 00:05:16,200
+or compare two compatible reports using a
+unique key.
+
+103
+00:05:16,200 --> 00:05:17,720
+Open the workbook.
+
+104
+00:05:17,720 --> 00:05:20,000
+The Summary total should be 48.
+
+105
+00:05:20,000 --> 00:05:24,280
+The By group sheet should show 36 for North
+and twelve for South.
+
+106
+00:05:24,280 --> 00:05:27,640
+The Data sheet highlights both amounts below
+fifteen.
+
+107
+00:05:27,640 --> 00:05:31,920
+These checks catch mistakes that a green
+status alone would miss.
+
+108
+00:05:31,920 --> 00:05:35,400
+Go back to Automations and enable the tested
+task.
+
+109
+00:05:35,400 --> 00:05:36,840
+It's still manual.
+
+110
+00:05:36,840 --> 00:05:40,720
+After a software update, test your version two
+tasks again
+
+111
+00:05:40,720 --> 00:05:43,560
+and renew approvals before depending on them.
+
+112
+00:05:43,560 --> 00:05:47,080
+Now suppose a sales file arrives each weekday.
+
+113
+00:05:47,080 --> 00:05:52,240
+In Create, type, Make a chart from a CSV every
+weekday at 09:30.
+
+114
+00:05:52,240 --> 00:05:56,880
+Use the 24-hour clock shown here and click
+Suggest steps.
+
+115
+00:05:56,880 --> 00:06:00,480
+The local assistant recognizes keywords and
+timing.
+
+116
+00:06:00,480 --> 00:06:02,720
+Choose Excel and CSV.
+
+117
+00:06:02,720 --> 00:06:04,680
+Read the proposed frequency.
+
+118
+00:06:04,680 --> 00:06:09,640
+A suggestion is a starting point, so check
+every field before you save.
+
+119
+00:06:09,640 --> 00:06:13,360
+Try a copy of a file with columns called
+region and amount.
+
+120
+00:06:13,360 --> 00:06:15,040
+Enter its full path.
+
+121
+00:06:15,040 --> 00:06:19,200
+Choose region for labels, amount for values,
+and a new workbook name.
+
+122
+00:06:19,200 --> 00:06:23,360
+Confirm weekdays and the time, then open the
+builder.
+
+123
+00:06:23,360 --> 00:06:27,640
+In the builder, inspect the Read step, chart
+settings and output.
+
+124
+00:06:27,640 --> 00:06:30,840
+For different headings, drop a file in Column
+mapping,
+
+125
+00:06:30,840 --> 00:06:34,520
+rename the fields, and move the mapping step
+just after Read.
+
+126
+00:06:34,520 --> 00:06:37,280
+You still need the original file path.
+
+127
+00:06:37,280 --> 00:06:41,200
+Save for testing, check a supervised result,
+then enable.
+
+128
+00:06:41,200 --> 00:06:43,400
+Check Schedule for the next date.
+
+129
+00:06:43,400 --> 00:06:46,920
+Use a watched folder for files with changing
+names.
+
+130
+00:06:46,920 --> 00:06:51,520
+Keep outputs outside that folder so a report
+cannot trigger itself.
+
+131
+00:06:51,520 --> 00:06:54,520
+Press Ctrl+K and search for checkpoint.
+
+132
+00:06:54,520 --> 00:06:57,680
+In the builder you can add an action from
+search.
+
+133
+00:06:57,680 --> 00:07:01,960
+A checkpoint helps an explicit retry resume a
+local transformation
+
+134
+00:07:01,960 --> 00:07:05,680
+when the input, approval and software still
+match.
+
+135
+00:07:05,680 --> 00:07:10,760
+Let's automate a real form, with no login and
+no outside connection.
+
+136
+00:07:10,760 --> 00:07:13,880
+Download the practice files linked under the
+video.
+
+137
+00:07:13,880 --> 00:07:16,920
+Extract them beside the outer setup file.
+
+138
+00:07:16,920 --> 00:07:22,800
+The practice folder contains a website, a
+Python example, and a sample sales file.
+
+139
+00:07:22,800 --> 00:07:26,680
+Run this command in the outer folder and leave
+that window open.
+
+140
+00:07:26,680 --> 00:07:30,000
+It serves only the practice site folder on
+your laptop.
+
+141
+00:07:30,000 --> 00:07:32,760
+Open the address shown here in your browser.
+
+142
+00:07:32,760 --> 00:07:36,520
+If the port is busy, stop and check what's
+using it.
+
+143
+00:07:36,520 --> 00:07:38,960
+Our practice site is a dispatch desk.
+
+144
+00:07:38,960 --> 00:07:42,160
+Enter the fictional reference, 007.
+
+145
+00:07:42,160 --> 00:07:43,640
+Click Find shipment.
+
+146
+00:07:43,640 --> 00:07:46,560
+The site waits a moment before showing the
+result.
+
+147
+00:07:46,560 --> 00:07:50,880
+The leading zeroes matter, so we'll treat this
+reference as text.
+
+148
+00:07:50,880 --> 00:07:54,920
+For 007, the status should say Ready for
+pickup.
+
+149
+00:07:54,920 --> 00:07:57,920
+Try another number and notice the different
+answer.
+
+150
+00:07:57,920 --> 00:08:00,480
+A script should check the actual result.
+
+151
+00:08:00,480 --> 00:08:04,160
+A successful click by itself tells us very
+little.
+
+152
+00:08:04,160 --> 00:08:07,440
+To try recording, choose Create, then Record.
+
+153
+00:08:07,440 --> 00:08:11,240
+Enter the practice address and select an
+installed browser.
+
+154
+00:08:11,240 --> 00:08:12,800
+Choose Open website.
+
+155
+00:08:12,800 --> 00:08:15,600
+Use the new browser that AutoWeb opens.
+
+156
+00:08:15,600 --> 00:08:19,640
+It has its own session, separate from your
+regular browser.
+
+157
+00:08:19,640 --> 00:08:22,320
+Complete any sign in before recording.
+
+158
+00:08:22,320 --> 00:08:24,040
+Choose Start recording.
+
+159
+00:08:24,040 --> 00:08:26,800
+Type the reference and click Find shipment.
+
+160
+00:08:26,800 --> 00:08:29,080
+Return to Studio and choose Finish.
+
+161
+00:08:29,080 --> 00:08:32,680
+Inspect the captured selectors and any saved
+values.
+
+162
+00:08:32,680 --> 00:08:36,800
+Test on the practice site before replaying
+actions elsewhere.
+
+163
+00:08:36,800 --> 00:08:39,600
+The recording gives us a fill and a click.
+
+164
+00:08:39,600 --> 00:08:42,640
+Open the fill action and read its variable
+name.
+
+165
+00:08:42,640 --> 00:08:44,840
+Here it's field underscore one.
+
+166
+00:08:44,840 --> 00:08:48,560
+Yours can be different if you also clicked
+into the text box.
+
+167
+00:08:48,560 --> 00:08:50,960
+Use exactly the name you see.
+
+168
+00:08:50,960 --> 00:08:53,640
+Expand Variables and advanced settings.
+
+169
+00:08:53,640 --> 00:08:58,200
+In Input values, enter the object shown here,
+using your field name.
+
+170
+00:08:58,200 --> 00:09:02,200
+The quotes around 007 preserve the zeroes.
+
+171
+00:09:02,200 --> 00:09:04,720
+Never put a password in this field.
+
+172
+00:09:04,720 --> 00:09:08,160
+Select Wait and add a browser action after the
+click.
+
+173
+00:09:08,160 --> 00:09:10,680
+Enter hash status as its selector.
+
+174
+00:09:10,680 --> 00:09:13,480
+Give the task a unique name and job ID.
+
+175
+00:09:13,480 --> 00:09:14,960
+Save for testing.
+
+176
+00:09:14,960 --> 00:09:19,160
+In Activity, choose Start now when prompted,
+and review any approval.
+
+177
+00:09:19,160 --> 00:09:21,640
+Check the result in History.
+
+178
+00:09:21,640 --> 00:09:23,280
+Here's the code route.
+
+179
+00:09:23,280 --> 00:09:28,120
+The example adds the installed AutoWeb folder
+to the Python search path.
+
+180
+00:09:28,120 --> 00:09:33,320
+Browser opens a temporary profile and limits
+navigation to our practice site.
+
+181
+00:09:33,320 --> 00:09:37,720
+A context manager closes the browser even if a
+step fails.
+
+182
+00:09:37,720 --> 00:09:41,360
+The hash sign in these selectors means an
+element ID.
+
+183
+00:09:41,360 --> 00:09:46,360
+We fill the reference, click the button, and
+wait for the result element to appear.
+
+184
+00:09:46,360 --> 00:09:51,240
+This handles a slow response without guessing
+how many seconds to sleep.
+
+185
+00:09:51,240 --> 00:09:52,560
+Read the status.
+
+186
+00:09:52,560 --> 00:09:56,200
+If it differs from our expected text, the
+script stops.
+
+187
+00:09:56,200 --> 00:10:00,400
+Otherwise, write the reference and status into
+a new local file.
+
+188
+00:10:00,400 --> 00:10:04,360
+Keeping a unique file name protects your
+previous result.
+
+189
+00:10:04,360 --> 00:10:07,680
+Open a second Command Prompt in the outer
+folder.
+
+190
+00:10:07,680 --> 00:10:10,640
+Run the Python example with Edge or Chrome.
+
+191
+00:10:10,640 --> 00:10:12,400
+Check the saved file.
+
+192
+00:10:12,400 --> 00:10:14,760
+This demonstration used Chromium.
+
+193
+00:10:14,760 --> 00:10:18,760
+When you're finished, press Ctrl+C in the
+server window.
+
+194
+00:10:18,760 --> 00:10:21,680
+Copilot has two different jobs here.
+
+195
+00:10:21,680 --> 00:10:25,200
+A new draft proposes a workflow for you to
+inspect.
+
+196
+00:10:25,200 --> 00:10:28,840
+A new request can run a task you've already
+registered.
+
+197
+00:10:28,840 --> 00:10:34,320
+Let's design one first, using a sample reply
+and no live chat connection.
+
+198
+00:10:34,320 --> 00:10:35,760
+Choose New draft.
+
+199
+00:10:35,760 --> 00:10:38,840
+Leave locations unchecked for this exercise.
+
+200
+00:10:38,840 --> 00:10:42,440
+Add a short definition, like region means
+sales area.
+
+201
+00:10:42,440 --> 00:10:46,400
+Keep the manual reply option, then choose
+Start request.
+
+202
+00:10:46,400 --> 00:10:51,160
+For real files, share only approved aliases
+from the Library.
+
+203
+00:10:51,160 --> 00:10:54,320
+Download instructions and read the document.
+
+204
+00:10:54,320 --> 00:10:59,600
+It contains a fresh request identifier, the
+available actions, and an example.
+
+205
+00:10:59,600 --> 00:11:03,240
+Share the reviewed document with an approved
+Copilot chat.
+
+206
+00:11:03,240 --> 00:11:06,760
+Use the current prefix if Studio displays one.
+
+207
+00:11:06,760 --> 00:11:10,200
+Ask for a manual report using only sample
+data.
+
+208
+00:11:10,200 --> 00:11:14,920
+Group the amounts by region and export an
+Excel file called totals.
+
+209
+00:11:14,920 --> 00:11:17,120
+Ask for just the draft object.
+
+210
+00:11:17,120 --> 00:11:22,560
+This gives Copilot a clear input, operation,
+output, and boundary.
+
+211
+00:11:22,560 --> 00:11:26,440
+This is a prepared example, not a live Copilot
+answer.
+
+212
+00:11:26,440 --> 00:11:28,240
+Choose Review reply.
+
+213
+00:11:28,240 --> 00:11:31,040
+Paste only the complete JSON object,
+
+214
+00:11:31,040 --> 00:11:33,800
+with the request identifier from your own
+session.
+
+215
+00:11:33,800 --> 00:11:37,360
+Remove any surrounding explanation or code
+fences.
+
+216
+00:11:37,360 --> 00:11:39,880
+Then choose Check proposal.
+
+217
+00:11:39,880 --> 00:11:41,600
+Open Review proposal.
+
+218
+00:11:41,600 --> 00:11:43,280
+Look for three actions.
+
+219
+00:11:43,280 --> 00:11:46,520
+Load the sample, group by region, then export.
+
+220
+00:11:46,520 --> 00:11:50,800
+Reject unexpected actions, especially scripts
+or uploads.
+
+221
+00:11:50,800 --> 00:11:56,480
+Python code runs with your account
+permissions, so always review the actual
+source.
+
+222
+00:11:56,480 --> 00:11:58,160
+Choose Open draft.
+
+223
+00:11:58,160 --> 00:11:59,880
+Verify that it's manual.
+
+224
+00:11:59,880 --> 00:12:05,080
+Save for testing, run the supervised test, and
+inspect the two grouped rows.
+
+225
+00:12:05,080 --> 00:12:07,040
+You decide whether to enable it.
+
+226
+00:12:07,040 --> 00:12:10,960
+The incoming design alone has no permission to
+run.
+
+227
+00:12:10,960 --> 00:12:13,840
+You can also ask Copilot to review a script.
+
+228
+00:12:13,840 --> 00:12:17,280
+Share the approved handover guide and the
+practice script.
+
+229
+00:12:17,280 --> 00:12:20,680
+Ask it to explain what happens for an unknown
+shipment.
+
+230
+00:12:20,680 --> 00:12:25,080
+Review any suggested changes, then test a
+separate copy locally.
+
+231
+00:12:25,080 --> 00:12:28,720
+A chat reply is never proof that code is safe.
+
+232
+00:12:28,720 --> 00:12:33,600
+For the second Copilot exercise, use an
+enabled manual task.
+
+233
+00:12:33,600 --> 00:12:36,280
+We'll use the grouped report we just tested.
+
+234
+00:12:36,280 --> 00:12:39,160
+Only supported task types can be registered.
+
+235
+00:12:39,160 --> 00:12:44,280
+A recipe with a checkpoint or chart step won't
+work for this example.
+
+236
+00:12:44,280 --> 00:12:46,800
+In Copilot choose Register task.
+
+237
+00:12:46,800 --> 00:12:51,000
+Select the grouped report and enter the public
+alias, sample.
+
+238
+00:12:51,000 --> 00:12:54,160
+Leave the lookup field blank and file sharing
+off.
+
+239
+00:12:54,160 --> 00:12:59,000
+Registering a task makes it available for
+selection in a later request.
+
+240
+00:12:59,000 --> 00:13:00,520
+Choose New request.
+
+241
+00:13:00,520 --> 00:13:02,240
+Select Manual handoff.
+
+242
+00:13:02,240 --> 00:13:05,120
+Allow one round and select the sample task.
+
+243
+00:13:05,120 --> 00:13:09,360
+To follow along, allow a status summary for
+this manual request.
+
+244
+00:13:09,360 --> 00:13:10,800
+Start the request.
+
+245
+00:13:10,800 --> 00:13:12,680
+Download the new instructions.
+
+246
+00:13:12,680 --> 00:13:17,960
+This document describes the exact tasks that
+this conversation may request.
+
+247
+00:13:17,960 --> 00:13:20,600
+Ask Copilot to run sample once.
+
+248
+00:13:20,600 --> 00:13:25,160
+Compare its reply with the exact execute
+example in your instructions.
+
+249
+00:13:25,160 --> 00:13:28,120
+Check the current request, round, and task.
+
+250
+00:13:28,120 --> 00:13:30,480
+Here we use the supplied example.
+
+251
+00:13:30,480 --> 00:13:33,640
+Verify and queue can start real work.
+
+252
+00:13:33,640 --> 00:13:35,160
+Wait for completion.
+
+253
+00:13:35,160 --> 00:13:38,520
+Review the return packet and check the local
+workbook.
+
+254
+00:13:38,520 --> 00:13:41,440
+In manual mode, you decide what to share back.
+
+255
+00:13:41,440 --> 00:13:45,880
+If the task or source changes, review it and
+register it again.
+
+256
+00:13:45,880 --> 00:13:50,480
+An optional private Teams or Edge chat needs a
+verified account,
+
+257
+00:13:50,480 --> 00:13:52,360
+conversation, and controls.
+
+258
+00:13:52,360 --> 00:13:55,640
+Use the synthetic receipt test in the guide
+first.
+
+259
+00:13:55,640 --> 00:13:57,920
+Keep Teams attachments manual.
+
+260
+00:13:57,920 --> 00:14:02,680
+If a send is uncertain, check the conversation
+before sending again.
+
+261
+00:14:02,680 --> 00:14:04,720
+Now for SQL Lab.
+
+262
+00:14:04,720 --> 00:14:08,960
+This is a walkthrough using a harmless example
+and an offline plan.
+
+263
+00:14:08,960 --> 00:14:11,520
+We won't connect to a company database.
+
+264
+00:14:11,520 --> 00:14:17,000
+Save the single statement shown here as
+query.sql, in the outer folder.
+
+265
+00:14:17,000 --> 00:14:19,920
+Choose UTF-8 and All files.
+
+266
+00:14:19,920 --> 00:14:21,560
+Run the plan command.
+
+267
+00:14:21,560 --> 00:14:23,640
+You should see one select stage.
+
+268
+00:14:23,640 --> 00:14:26,360
+Planning checks the script structure locally.
+
+269
+00:14:26,360 --> 00:14:29,760
+It doesn't submit a query, check your database
+permissions,
+
+270
+00:14:29,760 --> 00:14:32,280
+or prove the query will succeed.
+
+271
+00:14:32,280 --> 00:14:37,000
+Run configure once and enter your approved,
+secure SQL Lab address.
+
+272
+00:14:37,000 --> 00:14:39,520
+Use the correct path ending shown here.
+
+273
+00:14:39,520 --> 00:14:43,160
+For actual runs, use the browser AutoWeb
+opens.
+
+274
+00:14:43,160 --> 00:14:46,800
+Handle any sign in or managed prompts
+yourself.
+
+275
+00:14:46,800 --> 00:14:51,480
+On an approved test system, run the Edge
+command once with a limit of ten.
+
+276
+00:14:51,480 --> 00:14:53,960
+The runner works in the active editor.
+
+277
+00:14:53,960 --> 00:14:57,800
+It selects the statement and checks the limit
+for each stage.
+
+278
+00:14:57,800 --> 00:15:01,080
+Leave the editor alone until the run finishes.
+
+279
+00:15:01,080 --> 00:15:05,680
+Look for a new CSV with one column called demo
+and the value one.
+
+280
+00:15:05,680 --> 00:15:10,680
+On a real report, a row count equal to your
+limit might mean missing data.
+
+281
+00:15:10,680 --> 00:15:15,520
+A result limit doesn't limit database writes
+or the amount scanned.
+
+282
+00:15:15,520 --> 00:15:18,080
+Separate statements with semicolons.
+
+283
+00:15:18,080 --> 00:15:22,080
+By default, only a final select produces a
+CSV.
+
+284
+00:15:22,080 --> 00:15:25,800
+Use the --each option for numbered files from
+multiple selects.
+
+285
+00:15:25,800 --> 00:15:28,440
+Table creation needs separate approval.
+
+286
+00:15:28,440 --> 00:15:34,320
+Keep the stage journal and check query history
+before retrying any uncertain action.
+
+287
+00:15:34,320 --> 00:15:37,040
+For Studio, choose SQL Lab in Create.
+
+288
+00:15:37,040 --> 00:15:40,000
+Set the local query file and approved address.
+
+289
+00:15:40,000 --> 00:15:44,520
+In the builder, confirm the database, catalog,
+schema and limit.
+
+290
+00:15:44,520 --> 00:15:46,960
+Start with an assisted manual test.
+
+291
+00:15:46,960 --> 00:15:50,320
+Review the result before adding a weekday
+trigger.
+
+292
+00:15:50,320 --> 00:15:54,080
+For a list of identifiers, choose Build a SQL
+lookup.
+
+293
+00:15:54,080 --> 00:15:56,760
+Point the source to an approved CSV.
+
+294
+00:15:56,760 --> 00:16:00,600
+Match the key exactly to the header and choose
+a small batch.
+
+295
+00:16:00,600 --> 00:16:03,960
+The example uses fictional numeric
+identifiers.
+
+296
+00:16:03,960 --> 00:16:07,040
+Keep real records on approved storage.
+
+297
+00:16:07,040 --> 00:16:11,120
+Use one reviewed select with the accounts
+placeholder shown here.
+
+298
+00:16:11,120 --> 00:16:13,480
+Return the key alongside the value.
+
+299
+00:16:13,480 --> 00:16:17,640
+Check input counts, missing matches and
+duplicates in the workbook.
+
+300
+00:16:17,640 --> 00:16:22,320
+If you register this task with Copilot, give
+the input a public alias.
+
+301
+00:16:22,320 --> 00:16:24,840
+Keep the file local by default.
+
+302
+00:16:24,840 --> 00:16:27,920
+Choose Silent for a compatible report.
+
+303
+00:16:27,920 --> 00:16:29,960
+Test that mode separately.
+
+304
+00:16:29,960 --> 00:16:33,640
+A silent browser won't switch to a visible one
+if it fails.
+
+305
+00:16:33,640 --> 00:16:35,520
+Assisted work waits for you.
+
+306
+00:16:35,520 --> 00:16:39,480
+Desktop input needs an unlocked, attended
+session.
+
+307
+00:16:39,480 --> 00:16:43,720
+Your laptop cannot run a report while it's
+asleep or powered off.
+
+308
+00:16:43,720 --> 00:16:46,760
+For a daily snapshot, choose Latest only.
+
+309
+00:16:46,760 --> 00:16:50,160
+If each reporting date matters, choose Ask on
+return,
+
+310
+00:16:50,160 --> 00:16:53,120
+or set a limited backlog and a deadline.
+
+311
+00:16:53,120 --> 00:16:56,120
+After waking up, make sure the runner is
+active.
+
+312
+00:16:56,120 --> 00:16:59,360
+Reconnect to the network or your approved VPN.
+
+313
+00:16:59,360 --> 00:17:01,760
+Open Activity, then Recovery.
+
+314
+00:17:01,760 --> 00:17:04,280
+Look for a waiting task or missed date.
+
+315
+00:17:04,280 --> 00:17:07,520
+Use Check now or Recover date when offered.
+
+316
+00:17:07,520 --> 00:17:10,960
+Set quiet hours or Do not disturb while
+working.
+
+317
+00:17:10,960 --> 00:17:13,600
+Balanced adjusts workload on Windows.
+
+318
+00:17:13,600 --> 00:17:15,480
+Quiet uses one worker.
+
+319
+00:17:15,480 --> 00:17:18,080
+Independent tasks can run in parallel,
+
+320
+00:17:18,080 --> 00:17:23,240
+but shared browser profiles and desktop
+actions need exclusive access.
+
+321
+00:17:23,240 --> 00:17:26,800
+On Windows, use Create, Record, and List
+windows.
+
+322
+00:17:26,800 --> 00:17:28,960
+Select the applications you need.
+
+323
+00:17:28,960 --> 00:17:33,000
+Hover over a control and press Ctrl+Alt+F8 for
+each step.
+
+324
+00:17:33,000 --> 00:17:34,960
+Switch windows deliberately.
+
+325
+00:17:34,960 --> 00:17:38,040
+Finish and edit the steps before testing.
+
+326
+00:17:38,040 --> 00:17:41,200
+Use exact window titles and named controls.
+
+327
+00:17:41,200 --> 00:17:46,320
+If the display scale, focus, or target
+changes, stop and inspect it.
+
+328
+00:17:46,320 --> 00:17:50,280
+Ctrl+Alt+F10 is the Windows emergency stop.
+
+329
+00:17:50,280 --> 00:17:53,760
+Check that the hotkey is available before
+testing.
+
+330
+00:17:53,760 --> 00:17:57,520
+If a run fails, open History and inspect
+Details.
+
+331
+00:17:57,520 --> 00:17:59,840
+Note the last confirmed step.
+
+332
+00:17:59,840 --> 00:18:03,640
+If a click, database change, or message may
+have succeeded,
+
+333
+00:18:03,640 --> 00:18:05,600
+check the destination first.
+
+334
+00:18:05,600 --> 00:18:10,080
+Never retry an uncertain submission just to
+clear a warning.
+
+335
+00:18:10,080 --> 00:18:13,240
+From the inner folder, run the browser doctor.
+
+336
+00:18:13,240 --> 00:18:18,440
+Connected to local DevTools confirms a local
+connection, not access to your site.
+
+337
+00:18:18,440 --> 00:18:21,720
+If the window closes or a security warning
+appears,
+
+338
+00:18:21,720 --> 00:18:24,240
+stop and check with your administrator.
+
+339
+00:18:24,240 --> 00:18:27,120
+Share only reviewed diagnostics.
+
+340
+00:18:27,120 --> 00:18:30,600
+Choose a private backup folder outside the
+workspace.
+
+341
+00:18:30,600 --> 00:18:35,120
+Back up task definitions and protect the
+original files separately.
+
+342
+00:18:35,120 --> 00:18:38,120
+Restore opens drafts that need checking.
+
+343
+00:18:38,120 --> 00:18:41,040
+Installer rollback restores software files.
+
+344
+00:18:41,040 --> 00:18:44,720
+It cannot undo an email or a database change.
+
+345
+00:18:44,720 --> 00:18:47,160
+You now have a repeatable routine.
+
+346
+00:18:47,160 --> 00:18:50,440
+Open Studio, check Activity, and review
+Reports.
+
+347
+00:18:50,440 --> 00:18:53,520
+Start every new automation with a small
+example.
+
+348
+00:18:53,520 --> 00:19:00,400
+Check the answer, enable only what you've
+tested, and keep the chapter guide nearby.
