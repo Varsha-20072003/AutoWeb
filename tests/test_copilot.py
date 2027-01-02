@@ -338,6 +338,7 @@ class Sessions(unittest.TestCase):
             page = app.new_page()
             page.goto(url+"/#sample")
             click = lambda css: page.locator(css).click()
+            click("nav [data-id=Create]")
             click('nav [data-id=Copilot]')
             click('[data-cmd=cp-start]')
             click('[data-cp-task=sample]')

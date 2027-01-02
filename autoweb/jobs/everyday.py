@@ -28,6 +28,7 @@ CREATE INDEX IF NOT EXISTS volume_group ON volumes(pin,accepted,at);
 CREATE TABLE IF NOT EXISTS notices(run TEXT,status TEXT,at REAL,PRIMARY KEY(run,status));
 CREATE TABLE IF NOT EXISTS backups(at REAL PRIMARY KEY, path TEXT, sha TEXT);
 CREATE TABLE IF NOT EXISTS repair_requests(request TEXT PRIMARY KEY,run TEXT);
+CREATE TABLE IF NOT EXISTS design_terms(request TEXT PRIMARY KEY,terms TEXT);
 CREATE TABLE IF NOT EXISTS proposals(id TEXT PRIMARY KEY, at REAL, state TEXT, context TEXT, draft TEXT);
 CREATE TABLE IF NOT EXISTS checkpoints(run TEXT,step INTEGER,data TEXT,PRIMARY KEY(run,step));
 """

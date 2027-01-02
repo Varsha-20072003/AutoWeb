@@ -1,5 +1,5 @@
 """Run one immutable job snapshot in a separate worker. No shell or eval steps."""
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import json
 import operator
@@ -12,7 +12,7 @@ import time
 
 from ..common import iter_data, read_data, write_data, write_rows, write_workbook
 from ..sync_api import Browser
-from . import inputs, large, quality
+from . import inputs, large, quality, reports
 from .model import DATA, RISK, filename, fingerprint, integer, require, validate, web_url
 from .store import Store, digest, grant, regular
 
@@ -43,11 +43,11 @@ def amount(value):
     return number
 
 
-def combine(files):
+def combine(files,sheet=None):
     # Each row is checked once, even when merging many daily reports.
     rows = []
     for path in files:
-        chunk = table(path)
+        chunk = table(path,sheet if path.suffix.lower()==".xlsx" else None)
         if chunk:
             keys = (rows or chunk)[0].keys()
             require(all(row.keys()==keys for row in chunk), "Table columns differ.")
@@ -188,8 +188,7 @@ def prepare_sql(s,source,store,day):
     from tools.sql_script import parse_script, schedule, verified_width
     require(source.stat().st_size <= 512*1024,"SQL file too large.")
     text = source.read_text(encoding="utf-8-sig")
-    for tag, days in (("{{today}}",0),("{{yesterday}}",1)):
-        text = text.replace(tag,(day-timedelta(days=days)).isoformat())
+    text=reports.render_sql(text,day,s.get("bindings",{}),s.get("_holidays",[]))
     try:
         steps = parse_script(text)
     except ValueError as error:
@@ -248,7 +247,7 @@ def execute(store, ident):
         from .everyday import check_source
         check_source(job,run["source"],source)
     staged = inputs.stage(job,run["inputs"],store.root/"Processing"/ident)
-    rows = []
+    restored,rows=reports.resume(store,run,job)
     volume = None
     # Once an external action has started, later local errors must not offer
     # an unguarded replay of an already executed script or submitted form.
@@ -259,8 +258,11 @@ def execute(store, ident):
     branches = []
     last = None
     last_input = None
+    warnings=[]
     try:
         for number,s in enumerate(job["steps"],1):
+            if number<=restored:
+                continue
             if skip:
                 skipped += 1
                 skip -= 1
@@ -302,14 +304,18 @@ def execute(store, ident):
                     db.execute("INSERT OR REPLACE INTO totals VALUES(?,?)",(ident,json.dumps(counts)))
             elif op=="read":
                 rows = table(output or source,s.get("sheet"))
-            elif op=="combine":
-                rows = combine(staged[number])
+            elif op in ("combine","collect"):
+                rows = combine(staged[number],s.get("sheet"))
+            elif op=="checkpoint":
+                reports.checkpoint(store,run,number,rows)
+            elif op=="delta":
+                rows=reports.delta(store,run,rows,s["key"],s.get("column"))
             elif op=="quality":
                 quality.check(rows,s,store.sql_date(run))
             elif op=="workbook":
                 from .workbook import report
                 output=folder/filename(s["name"])
-                report(output,rows,s["key"],s["column"])
+                report(output,rows,s["key"],s["column"],pivot=s.get("pivot",False),below=s.get("highlightBelow"))
                 volume=len(rows)
             elif op=="mail":
                 from email.message import EmailMessage
@@ -358,11 +364,17 @@ def execute(store, ident):
                 with store.db() as db:
                     db.execute("INSERT INTO totals VALUES (?,?)", (ident, json.dumps(counts)))
             elif op=="sql":
-                from tools.sql_lab import SqlDiagnostic
+                from tools.sql_lab import SqlDiagnostic,stage_observer
                 from tools.sql_script import CreateNotApproved
-                prepared = prepare_sql(s,source,store,store.sql_date(run))
+                prepared = prepare_sql(dict(s,_holidays=job["trigger"].get("holidays",[])),source,store,store.sql_date(run))
                 earlier_effect = has_effect
                 has_effect = True
+                def progress(stage,phase):
+                    if 1<=stage<=len(prepared[1]):
+                        with store.db() as db:
+                            db.execute("UPDATE runs SET message=? WHERE id=? AND status='running'",
+                                       (f"SQL stage {stage} of {len(prepared[1])} · {phase}",ident))
+                observer=stage_observer.set(progress)
                 try:
                     output = sql_step(s,prepared,folder)
                 except CreateNotApproved:
@@ -370,9 +382,16 @@ def execute(store, ident):
                     require(False, "This script needs CREATE permission. Review the stages before enabling CREATE TABLE AS.")
                 except SqlDiagnostic as diagnostic:
                     require(False, str(diagnostic))
+                finally:
+                    stage_observer.reset(observer)
                 rows = []
                 if output and job["version"]==2:
                     volume=sum(1 for _ in iter_data(output))
+                    if volume>=s.get("limit",10):
+                        warnings.append("The result reached the SQL limit. Check for truncation.")
+                        with store.db() as db:
+                            db.execute("INSERT OR REPLACE INTO totals VALUES(?,?)",(ident,json.dumps(
+                                {"rows":volume,"limitReached":True})))
                 if output and number<len(job["steps"]) and job["steps"][number]["op"]!="read" and any(
                         follow["op"] not in ("archive","handoff","delay","read") for follow in job["steps"][number:]):
                     rows = table(output)
@@ -409,6 +428,10 @@ def execute(store, ident):
                 output = output or packet
             else:
                 rows = transform(rows,s)
+            if s.get("outputKey"):
+                sha=digest(output)
+                with store.db() as db:
+                    db.execute("INSERT INTO named_files VALUES(?,?,?,?)",(ident,s["outputKey"],str(output),sha))
             with store.db() as db:
                 db.execute("UPDATE timeline SET end=? WHERE run=? AND step=?",(time.time(),ident,number))
                 if volume is not None or s.get("_repairs"):
@@ -421,7 +444,11 @@ def execute(store, ident):
         summary = f"Completed {completed} step" + ("" if completed==1 else "s")
         if skipped:
             summary += f", skipped {skipped}"
-        if output and (run["event"] or "").startswith("copilot/") and output.suffix.lower() in (".csv",".xlsx"):
+        if restored:
+            summary+=f", resumed after step {restored}"
+        if warnings:
+            summary+=". "+" ".join(dict.fromkeys(warnings)).rstrip(".")
+        if output and output.suffix.lower() in DATA and output.stat().st_size<=1024**3:
             sha = digest(output)
             with store.db() as db:
                 db.execute("INSERT INTO artifacts VALUES(?,?)",(ident,sha))

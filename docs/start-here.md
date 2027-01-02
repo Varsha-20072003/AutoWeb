@@ -1,48 +1,12 @@
-# AutoWeb 5.0.0-preview.2 | Start here
+# AutoWeb 6.0.0-preview.1 | Start here
 
 **Already installed?** Update once, verify, then launch Studio. For daily use, skip to [step 3](#3-launch-studio-any-day).
 
 [Copilot and CSV lookups](#try-copilot) · [Parallel SELECTs](sql-script.md#opt-in-parallel-select-groups) · [One CSV](#a-run-a-sql-file-and-download-one-csv) · [Several statements](#b-run-several-statements) · [Python](#c-run-sql-from-python) · [Scheduled Excel](#d-schedule-an-excel-report-without-code) · [Watched files](#e-process-files-as-they-arrive) · [Record a routine](#f-record-a-browser-or-windows-routine) · [Troubleshooting](#g-find-a-problem)
 
-**New to this preview?** Read [Everyday setup and recovery](everyday.md). Recheck the private connector and registered tasks after a version change. Use the Windows rehearsal before relying on scheduled reports.
+**New to this preview?** Start with the [five-minute walkthrough](assistant.md). Choose Home → Check my computer, then Create → Try a recipe. Ctrl+K finds a tool at any time. Recheck the private connector and registered tasks after a version change. Use the Windows rehearsal before relying on scheduled reports.
 
-**Release SHA-256**
-
-```text
-71ff0d65189cc6d4ca242db9dbd505d03b3156fb35b119ce897ff32e6b9cee19
-```
-
-Enter the shared notepad password only at the hidden password prompt. Compare the checksum above with the [release commit](https://github.com/Varsha-20072003/AutoWeb/commit/e550a8c61d1acda7802b6f21081aadd3cfa8ab54).
-
-## 1. Update OR install
-
-Use Windows Command Prompt (CMD). Open the **outer folder** that contains your standalone `setup.py`. The inner `AutoWeb` folder holds the installed program. Keep your own scripts outside that inner folder.
-
-Use Python 3.10+, Node.js 22.4+ and an approved installed Edge or Chrome. No pip or npm packages are needed.
-
-If you have the outer installer from 3.1 or newer, keep it. Otherwise copy this entire file into the outer folder as [setup.py](https://github.com/Varsha-20072003/AutoWeb/blob/e550a8c61d1acda7802b6f21081aadd3cfa8ab54/setup.py).
-
-Finish active tasks and choose **Settings → Exit runner** or exit from the tray. Closing a Studio tab leaves the runner active.
-
-If installed, run this command once.
-
-```cmd
-python setup.py update --sha256 71ff0d65189cc6d4ca242db9dbd505d03b3156fb35b119ce897ff32e6b9cee19
-```
-
-**First install only** — If there is no installation yet, use this command instead of update.
-
-```cmd
-python setup.py install --sha256 71ff0d65189cc6d4ca242db9dbd505d03b3156fb35b119ce897ff32e6b9cee19
-```
-
-## 2. Verify
-
-```cmd
-python setup.py verify --sha256 71ff0d65189cc6d4ca242db9dbd505d03b3156fb35b119ce897ff32e6b9cee19
-```
-
-Expect **147 verified files for AutoWeb 5.0.0-preview.2**. Stop if verification fails. After an upgrade, check Approvals for jobs that need a fresh review.
+See the [published Windows guide](https://github.com/Varsha-20072003/AutoWeb/blob/main/docs/start-here.md) for the current install, update and verify commands and the trusted release digest.
 
 ## 3. Launch Studio any day
 
@@ -50,21 +14,21 @@ Expect **147 verified files for AutoWeb 5.0.0-preview.2**. Stop if verification 
 AutoWeb\tools\Start-AutoWeb.bat
 ```
 
-You can also double-click `Start-AutoWeb.bat` in the installed tools folder. Choose **Run sample** on an empty workspace. Otherwise use **Templates → First report → Use template → Save task → Save and enable**, then **Automations → Run** on that report.
+You can also double-click `Start-AutoWeb.bat` in the installed tools folder. Choose **Run sample** on an empty workspace. Otherwise use **Create → Templates → First report → Use template → Save task → Save and enable**, then **Automations → Run** on that report.
 
-Open **History → Details → Show folder**. In `report.xlsx` the Data sheet should show North 36 and South 12. This example uses sample rows and needs no website.
+Open **Activity → History → Details → Show folder**. In `report.xlsx` the Data sheet should show North 36 and South 12. This example uses sample rows and needs no website.
 
 For supervised practice, use **Home → Guided setup → First report**. Save for testing, choose Test in Automations, check Reports, then enable. Use **Schedule** for missed dates and **Activity** for offline or visible-start waits.
 
-### If you upgraded from preview 1
+### If you upgraded from an earlier release
 
-In **Automations**, test each version 2 task with a permitted input, review **Reports** and **Approvals**, then enable it again. Verify your Teams destination again before linking feedback. A task that was running during an interruption needs manual reconciliation. For a missed date use **Schedule → Recover date**. For a replacement PC, point **Settings → Change preferences** to the parent of your existing AutoWeb Backups folder, then choose **Preview restore**. See the [QA record and Windows test checklist](qa-preview-2.md).
+In **Automations**, test each version 2 task with a permitted input, review **Reports** and **Approvals**, then enable it again. Verify your Teams destination again before linking feedback. A task that was running during an interruption needs manual reconciliation. For a missed date use **Automations → Schedule → Recover date**. For a replacement PC, point **Settings → Change preferences** to the parent of your existing AutoWeb Backups folder, then choose **Preview restore**. See the [QA record and Windows test checklist](qa-6-preview.md).
 
 ## Try Copilot
 
 For a new workflow, choose **New draft** and follow the [designer steps](everyday.md#ask-copilot-for-a-new-workflow). The walkthrough below uses an existing registered task.
 
-Choose **Copilot → Register task** and register First report as sample. Start a manual request, download the instructions and paste the exact execute object into **Review reply**. See [the Copilot guide](copilot.md) for a complete rehearsal, CSV lookup and private connector setup. Teams can send approved summaries. In the private Edge pilot, returning a limited CSV needs a separate file test, a task policy and your explicit choice on the request. Leave this off for the rehearsal.
+Choose **Create → Copilot → Register task** and register First report as sample. Start a manual request, download the instructions and paste the exact execute object into **Review reply**. See [the Copilot guide](copilot.md) for a complete rehearsal, CSV lookup and private connector setup. Teams can send approved summaries. In the private Edge pilot, returning a limited CSV needs a separate file test, a task policy and your explicit choice on the request. Leave this off for the rehearsal.
 
 From the outer folder, check Teams without sending any message.
 
@@ -169,10 +133,10 @@ python run_report.py
 
 ### D. Schedule an Excel report without code
 
-1. Launch Studio. In **Templates → Daily SQL report**, choose **Use template**. Browse to your approved SQL file. Relative paths in Studio start in the workspace under Settings, which is separate from CMD's current folder.
+1. Launch Studio. In **Create → Templates → Daily SQL report**, choose **Use template**. Browse to your approved SQL file. Relative paths in Studio start in the workspace under Settings, which is separate from CMD's current folder.
 2. Choose weekdays, time, browser and row limit. Confirm the SQL Lab URL and any database, catalog or schema checks. End with a SELECT.
 3. Preview, save and enable. Try **Automations → Run** once. Check **Approvals → Review** and choose **Approve once** for the test.
-4. Open **History → Details → Show folder** for `daily.xlsx`. A schedule requires the runner to stay active. An approved revision may need review again after the file, task or runtime changes. Use **Trust exact revision** only for reviewed recurring work you are allowed to automate.
+4. Open **Activity → History → Details → Show folder** for `daily.xlsx`. A schedule requires the runner to stay active. An approved revision may need review again after the file, task or runtime changes. Use **Trust exact revision** only for reviewed recurring work you are allowed to automate.
 
 ### E. Process files as they arrive
 
@@ -183,7 +147,7 @@ python run_report.py
 ### F. Record a browser or Windows routine
 
 - **Browser** — Open **Record**, select Edge or Chrome, enter the approved URL and choose **Open website**. Finish sign-in, click **Start recording**, perform a harmless action, then choose **Finish**. Review variables and steps before enabling. Finish or cancel recording to release the queue.
-- **Windows** — Check Settings for the emergency shortcut. Open a disposable test window, then choose **Record → List windows**. Select the exact window and choose **Start capture**. Hover over an enabled button and press **Ctrl+Alt+F8**. Choose **Finish and edit**. Review the target, add any Wait steps and test with harmless data. Keep window size and scaling unchanged for coordinate clicks.
+- **Windows** — Check Settings for the emergency shortcut. Open a disposable test window, then choose **Create → Record → List windows**. Select the exact window and choose **Start capture**. Hover over an enabled button and press **Ctrl+Alt+F8**. Choose **Finish and edit**. Review the target, add any Wait steps and test with harmless data. Keep window size and scaling unchanged for coordinate clicks.
 - **Ctrl+Alt+F10** stops running work and pauses the queue when available. A stop cannot undo a submission. Respect managed browser and desktop policies.
 
 ### G. Find a problem

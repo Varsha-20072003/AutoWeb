@@ -1,6 +1,16 @@
-# AutoWeb 5 engineering handover
+# AutoWeb 6 preview engineering handover
 
 Start with VERSION, README and [the operating guide](runner.md). The Windows pilot is pending. This is a preview. Read [Everyday setup and recovery](everyday.md) first. The 3.2 browser workflow engine and same-tab SQL runner remain supported. Python 3.10+, Node.js 22.4+ and an approved local browser are the runtime requirements. No package install, hosted execution service, browser extension or elevated permissions.
+
+## Version 6 changes
+
+Read the [assistant walkthrough](assistant.md) and [qualification record](qa-6-preview.md) before extending this preview. These features share the existing runner. Jobs and browser flows are different formats.
+
+- jobs/recipe.py expands an opt-in version 3 recipe to an inert version 2 job. Use the same compiler for Studio import, Python Job.from_recipe and JavaScript compileJob over stdin. Expand before validating and computing permission pins. Never treat form inputs as code, trust recipe-supplied grants or silently migrate registered definitions.
+- jobs/reports.py owns the additive tables for date propagation, verified files, local checkpoints and comparison baselines. Use the report date of a scheduled occurrence or retry, keep each parent link unique and exclude trials and chat work from automatic dependencies. The collect step accepts data-only jobs. Its input hashes are verified before staging. Named outputs require their own digest. Local retries require unchanged bytes and approval. Checkpoint and delta have deliberately limited action lists. Do not add external effects to them.
+- jobs/health.py checks capabilities using static messages. Test temporary browser modes separately. Leave browser and managed-profile settings unchanged. Desktop capture only accepts selected windows and explicit hotkeys. A read-only wait may accept a unique alternate control. Never apply that fallback to a write.
+- dashboard/assistant.js groups navigation, local keyword suggestions, recipe forms and report tools. Preserve draft guards, keyboard access, HTML escaping and loopback authentication. Designer terminology is opt-in per request. Keep it out of diagnostics, packets and unrelated prompts. SQL progress events only carry a stage number and fixed phase.
+- Run tests/test_assistant.py and tests/assistant.test.mjs with the full suite. Verify the sample file and Studio form stay consistent. The next pilot needs independent reproduction on an approved Windows machine before any stable claim.
 
 ## System map
 

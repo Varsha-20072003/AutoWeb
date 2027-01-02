@@ -29,10 +29,13 @@ def capabilities():
     browsers = {}
     try:
         result = subprocess.run([node,"--input-type=module","-e",
-            "import {detect} from './autoweb/core.mjs';console.log(JSON.stringify(detect()))"],
-            cwd=ROOT,timeout=10,capture_output=True,text=True,check=True) if node else None
-        browsers = json.loads(result.stdout) if result else {}
-        version = subprocess.check_output([node,"-p","process.versions.node"],timeout=5,text=True).strip() if node else ""
+            "import {detect} from './autoweb/engine/detect.mjs';"
+            "console.log(JSON.stringify({version:process.versions.node,browsers:Object.entries(detect()).filter(([,v])=>v).map(([k])=>k)}))"],
+            cwd=ROOT,timeout=10,capture_output=True,text=True,check=True,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0) if node else None
+        probe = json.loads(result.stdout) if result else {}
+        browsers = probe.get("browsers",[])
+        version = probe.get("version","")
     except (OSError,subprocess.SubprocessError,ValueError):
         version = ""
     return dict(python=sys.version.split()[0],node=version,browsers=list(browsers),windows=os.name=="nt",startup=login)
@@ -139,6 +142,7 @@ class Runner:
                         step = desktop.capture(*target)
                         with self.lock:
                             if target is self.recording:
+                                require(len(self.captures)<66,"Capture limit reached.")
                                 self.captures.append(step)
                                 self.alert = f"Recorded {len(self.captures)} desktop actions."
                     except Exception:
@@ -221,9 +225,19 @@ class Runner:
     def loop(self, *, recover=True):
         if recover:
             self.store.recover()
+        # One coordinator thread, one SQLite schema cache. Each database call
+        # still commits separately. Scanners and workers own separate connections.
+        with self.store.poll_connection():
+            self._coordinate()
+
+    def _coordinate(self):
         scanner = readiness = None
         tick = 0
         def check_sites():
+            with self.store.poll_connection():
+                check_ready()
+
+        def check_ready():
             try:
                 if not self.store.setting("paused"):
                     laptop.scan(self.store,closing=self.closing)
@@ -326,6 +340,13 @@ def main(args):
         return
     if args[0]=="doctor":
         print(json.dumps(capabilities(),indent=2))
+        return
+    if args[:2]==["jobs","compile"]:
+        from .recipe import materialize
+        payload=sys.stdin.buffer.read(1024**2+1)
+        require(len(payload)<=1024**2,"Choose a recipe up to 1 MiB.")
+        request=json.loads(payload)
+        print(json.dumps(materialize(request["job"],request.get("values"))))
         return
     store = Store()
     if args[0]=="start":

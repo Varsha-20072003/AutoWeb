@@ -38,7 +38,7 @@ def portable(job):
                 del step[k]
                 missing.append(prefix+k)
     for n,s in enumerate(job["steps"],1):
-        scrub(s,("args","value","template","inputs","message","account","contains","equals","subject"),str(n)+".")
+        scrub(s,("args","value","bindings","template","inputs","message","account","contains","equals","subject"),str(n)+".")
         if "url" in s and any(x in s["url"] for x in "?#"):
             scrub(s,("url",),str(n)+".")
         if "flow" in s:

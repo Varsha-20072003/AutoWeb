@@ -1,0 +1,23 @@
+{
+  "version": 3,
+  "name": "Regional summary",
+  "id": "regional-summary",
+  "trigger": {"kind": "manual"},
+  "policy": {"mode": "silent"},
+  "parameters": {
+    "filename": {"type": "filename", "label": "Workbook name", "default": "regional.xlsx"},
+    "minimum": {"type": "integer", "label": "Minimum rows", "default": 1}
+  },
+  "components": {
+    "checked": [
+      {"op": "sample"},
+      {"op": "validate", "required": "region,amount", "minimum": {"$param": "minimum"}},
+      {"op": "checkpoint"}
+    ]
+  },
+  "steps": [
+    {"use": "checked"},
+    {"op": "workbook", "key": "region", "column": "amount", "pivot": true, "highlightBelow": "15", "name": {"$param": "filename"}}
+  ],
+  "outputs": {"regional": 4}
+}

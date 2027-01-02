@@ -250,6 +250,30 @@ def input_stamp():
     return last[1]
 
 
+def wait_control(hwnd,spec):
+    target=spec.get("control")
+    if not target or control(hwnd,target,"wait")["found"]:
+        return True
+    matches=[v for v in spec.get("alternatives",[]) if control(hwnd,v,"wait")["found"]]
+    check(len(matches)<=1,"More than one alternative is available. Review this wait.")
+    return bool(matches)
+
+
+def sequence(steps):
+    """Record explicit window switches. Never synthesize an unrecorded click."""
+    result=[]
+    prior=None
+    for step in steps:
+        window=(step["app"],step["title"])
+        if prior!=window:
+            result.append(dict(op="desktop",action="focus",app=window[0],title=window[1]))
+        if step.get("control"):
+            result.append(dict(step,action="wait"))
+        result.append(step)
+        prior=window
+    return result
+
+
 def act(spec):
     check(os.name=="nt" and unlocked(),"Sign in and unlock the Windows desktop.")
     action = spec["action"]
@@ -258,14 +282,13 @@ def act(spec):
         check(app.is_absolute() and app.is_file() and app.suffix.lower()==".exe")
         subprocess.Popen([str(app)],close_fds=True)
         return
-    end = time.monotonic()+15
+    end = time.monotonic()+spec.get("seconds",15)
     while True:
         matches = match(windows(),spec)
         check(len(matches)<=1,"Choose exactly one matching window.")
         if action!="wait":
             break
-        if matches and (not spec.get("control") or control(
-                matches[0]["hwnd"],spec["control"],"wait")["found"]):
+        if matches and wait_control(matches[0]["hwnd"],spec):
             return
         check(time.monotonic()<end,"Timed out waiting for the selected window or control.")
         check(unlocked(),"Unlock the desktop before waiting for a control.")
@@ -342,6 +365,11 @@ def act(spec):
 def capture(item,named=True):
     """Capture only on the user's explicit hotkey. No keyboard or text hook."""
     user.SetThreadDpiAwarenessContext(c.c_void_p(-4))
+    if isinstance(item,list):
+        hwnd=user.GetForegroundWindow()
+        allowed=[w for w in item if w["hwnd"]==hwnd]
+        check(len(allowed)==1,"Switch to one selected window before capture.")
+        item=allowed[0]
     foreground(item)
     point = w.POINT()
     check(user.GetCursorPos(c.byref(point)))

@@ -133,3 +133,27 @@ dialog pre{max-height:40vh;overflow:auto}
 #view>.panel .row{min-width:0}
 @media(max-width:1050px){.route{display:none}.launchpad{display:block;padding:22px}}
 @media(max-width:760px){nav{overflow-x:auto}.launchpad .bar{align-items:stretch}nav small{display:none}}
+
+/* Six primary destinations and a contextual toolbar. */
+#nav button{padding:11px 12px;margin-bottom:4px}
+#subnav{display:flex;gap:6px;flex-wrap:wrap;padding:10px 4%;background:var(--panel);border-bottom:1px solid var(--line)}
+#subnav button{width:auto;margin:0}
+#mode{display:grid;gap:8px;margin:16px 0}
+#mode button{justify-content:flex-start;background:var(--bg);color:var(--mute)}
+#palette{display:grid;max-height:54vh;overflow:auto;margin-top:16px}
+#palette button{justify-content:flex-start}
+.facts{display:grid;grid-template-columns:minmax(6rem,1fr) 2.2fr;gap:12px;padding:18px;background:var(--bg);border-radius:12px}
+.facts dt{font-weight:600}
+.facts dd{margin:0;overflow-wrap:anywhere}
+.flowNode{position:relative;margin-left:10px;border-left:2px solid var(--line);padding:3px 0 3px 12px}
+.flowNode:before{content:"";position:absolute;left:-5px;top:16px;width:8px;height:8px;border-radius:50%;background:var(--main)}
+#columnFile{border:1px dashed var(--main);padding:18px 10px;background:var(--pale)}
+#mappings{max-height:300px;overflow:auto}
+#window{height:auto}
+@media(max-width:760px){
+ #mode{display:flex;margin:8px 0}
+ #subnav{flex-wrap:nowrap;overflow-x:auto}
+ #subnav button{flex:none}
+ #nav button{padding:8px}
+ .facts{grid-template-columns:1fr;gap:6px}
+}

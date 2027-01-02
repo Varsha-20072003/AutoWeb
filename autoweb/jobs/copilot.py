@@ -177,7 +177,8 @@ class Assistant:
                 if connector=="teams":
                     require(config and verified(self.store,config) and not any(w.desktop for w in self.r.workers.values()),
                             "Verify the selected private Teams chat and finish desktop jobs first.")
-                request=designer.begin(self.store,options.get("aliases",[]),options.get("repair"))
+                request=designer.begin(self.store,options.get("aliases",[]),options.get("repair"),
+                                       options.get("terms",""),options.get("remember",False))
                 self.cancelled=threading.Event()
                 self.state=dict(request=request,design=True,workspace=workspace,connector=connector,maximum=1,
                     round=1,tasks={},files=[],used=[],receipts=[],summary=False,packet="",rid="",
@@ -530,8 +531,8 @@ class CopilotSession:
     def __init__(self, connector="teams", workspace="default", max_rounds=5, *, tasks=None, summary=False, files=None):
         self.options = dict(connector=connector,workspace=workspace,maximum=max_rounds,tasks=tasks,summary=summary,files=files)
 
-    def design(self,aliases=()):
-        return api("design",connector=self.options["connector"],aliases=list(aliases))
+    def design(self,aliases=(),*,terms=""):
+        return api("design",connector=self.options["connector"],aliases=list(aliases),terms=terms)
 
     def connect(self):
         status = api("status")

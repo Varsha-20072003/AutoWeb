@@ -433,6 +433,7 @@ export async function runPage(page,job,ask,say=console.error,checkpoint) {
             await action('restore');
             await action('park');
             edited.delete(lane);
+            say('Stage '+step.number+' complete.');
           }
           attempted=false;
         } finally {
@@ -614,7 +615,11 @@ async function main() {
     await execute(await read(),prompt=>{
       console.log(JSON.stringify({ask:prompt}));
       return read();
-    },console.error,async (stage,status)=>{
+    },message=>{
+      console.error(message);
+      const match=/^Stage (\d+) (submitted|complete|SELECT|CREATE)\b/.exec(message);
+      if(match)console.log(JSON.stringify({progress:Number(match[1]),phase:match[2]}));
+    },async (stage,status)=>{
       console.log(JSON.stringify({stage,status}));
       requireThat(await read()==='ok','Unable to record CREATE progress.');
     });

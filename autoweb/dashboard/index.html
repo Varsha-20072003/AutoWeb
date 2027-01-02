@@ -7,16 +7,19 @@
 <body>
 <aside>
  <div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#146652"/><path d="M7 24 16 9h5L12 24zm9 0 7-12 6 12h-5l-1-4-2 4z" fill="#b2f5c4"/></svg>AutoWeb</div>
- <nav id="nav"></nav>
+ <nav id="nav" aria-label="Main"></nav>
+ <div id="mode"></div>
  <div class="spacer"></div>
  <div id="runner"></div>
 </aside>
 <div class="body">
  <header><span id="crumb">Studio</span><div id="controls"></div></header>
+ <nav id="subnav" aria-label="Section"></nav>
  <main id="view"><p>Connecting to the local runner…</p></main>
 </div>
 <dialog id="modal"></dialog>
 <div id="toast" role="status"></div>
 <script src="/everyday.js"></script>
+<script src="/assistant.js"></script>
 <script src="/app.js"></script>
 </body></html>

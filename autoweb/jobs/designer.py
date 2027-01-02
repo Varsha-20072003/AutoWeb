@@ -8,14 +8,15 @@ from .library import Library
 
 FORMAT="autoweb/draft/1"
 KIND={"file":"file","folder":"folder","app":"app","url":"url","source":"file"}
-SUPPORTED=set(ACTIONS)-{"web","deliver","handoff"}
+SUPPORTED=set(ACTIONS)-{"web","deliver","handoff","collect"}
 
 
 def locations(store):
     return {v["alias"]:v for v in Library(store).state()["places"]}
 
 
-def begin(store,aliases,repair=None):
+def begin(store,aliases,repair=None,terms="",remember=False):
+    require(isinstance(terms,str) and len(terms)<=2000,"Use up to 2,000 characters of approved terminology.")
     known=locations(store)
     require(isinstance(aliases,list) and len(aliases)<=50 and all(a in known for a in aliases),
             "Select saved locations to share by alias.")
@@ -26,6 +27,11 @@ def begin(store,aliases,repair=None):
     scope={k:dict(kind=known[k]["kind"],pin=fingerprint(known[k])) for k in aliases}
     with store.db() as db:
         db.execute("INSERT INTO proposals VALUES(?,?, 'open',?,NULL)",(request,time.time(),encode(scope)))
+        db.execute("DELETE FROM design_terms WHERE request IN (SELECT id FROM proposals WHERE at<?)",(time.time()-1800,))
+        if terms:
+            db.execute("INSERT INTO design_terms VALUES(?,?)",(request,terms))
+        if remember is True:
+            db.execute("INSERT OR REPLACE INTO settings VALUES('designerTerms',?)",(encode(terms),))
         if repair:
             db.execute("INSERT INTO repair_requests VALUES(?,?)",(request,repair))
     return request
@@ -43,13 +49,14 @@ def repair_summary(store,request):
 
 def guide(store,request):
     with store.db() as db:
+        terms=db.execute("SELECT terms FROM design_terms WHERE request=?",(request,)).fetchone()
         row=db.execute("SELECT context FROM proposals WHERE id=?",(request,)).fetchone()
     require(row,"Choose a current design request.")
     catalogue={k:dict(purpose=ACTIONS[k][0],fields=ACTIONS[k][1]) for k in sorted(SUPPORTED)}
     example=dict(protocol=FORMAT,request=request,name="Regional totals",steps=[
         dict(op="sample"),dict(op="group",key="region",column="amount"),dict(op="export",name="totals.xlsx")])
     return (ROOT/"docs"/"Copilot-Designer.md").read_text(encoding="utf-8")+"\n\n## Session\n\n"+encode(dict(
-        version=VERSION,request=request,repair=repair_summary(store,request),aliases={k:v["kind"] for k,v in json.loads(row[0]).items()},
+        version=VERSION,request=request,terminology=terms[0] if terms else "",repair=repair_summary(store,request),aliases={k:v["kind"] for k,v in json.loads(row[0]).items()},
         actions=catalogue,desktop=DESKTOP,limits=LIMITS,example=example))
 
 
@@ -137,6 +144,7 @@ def dispatch(store,data):
                        encode(dict(job=spec,original=None,revision=None))))
         require(db.execute("UPDATE proposals SET state=?,draft=NULL WHERE id=? AND state='review'",
                            (data["op"],request)).rowcount,"Another tab already reviewed this draft.")
+        db.execute("DELETE FROM design_terms WHERE request=?",(request,))
     return key if data["op"]=="adopt" else True
 
 

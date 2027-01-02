@@ -21,6 +21,23 @@ def status(runner):
 def dispatch(app,data):
     runner,store=app.runner,app.store
     op,ident=data["op"],data.get("id")
+    if op in ("compareReports","downloadReport","archiveReport"):
+        from .reports import report_action
+        return report_action(store,op,data)
+    if op=="terms":
+        return store.setting("designerTerms") or ""
+    if op=="columns":
+        import csv
+        line=data["line"]
+        require(isinstance(line,str) and len(line)<=65535 and "\n" not in line and "\r" not in line,
+                "Choose a single header row up to 64 KiB.")
+        try:
+            fields=next(csv.reader([line],strict=True,delimiter="\t" if data.get("tsv") else ","))
+        except csv.Error:
+            raise ValueError("Check the header quotes.") from None
+        require(0<len(fields)<=256 and len(fields)==len(set(fields)) and all(
+            f.strip() and len(f)<=256 for f in fields),"Choose up to 256 unique column headers.")
+        return fields
     if op=="sampleRows":
         return sample_rows(store,data["job"])
     if op=="preferences":

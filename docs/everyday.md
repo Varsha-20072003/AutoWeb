@@ -1,4 +1,6 @@
-# AutoWeb 5.0 preview | Everyday guide
+# AutoWeb 6 preview | Everyday guide
+
+**[AutoWeb 6 assistant and recipes](assistant.md)**. Use Ctrl+K to reach any page named below. Create includes Explore, Templates, Copilot and Record. Automations includes Schedule, Inbox and Library. Activity includes Approvals, History and Recovery. Windows and private chat integrations remain in preview.
 
 **Begin with a practice report.** Open `AutoWeb\tools\Start-AutoWeb.bat` from the outer installation folder. Use **Home → Guided setup → First report → Get started → Open in builder**. No account, CSV, SQL Lab connection or Copilot chat is required. For installation, use the [Windows commands and verified checksum](https://github.com/Varsha-20072003/AutoWeb/blob/main/docs/start-here.md).
 
@@ -80,4 +82,4 @@ Python also offers `task.activate()`, `task.run()` and `CopilotSession(connector
 
 Older tasks, templates and the blank builder retain version 1 behavior. Choose **Add background and recovery settings** in the editor for the version 2 test gate and new options. Review old enabled tasks before leaving the laptop unattended. Re-register Copilot tasks after upgrading. Do not use an older coordinator with a workspace containing new task types.
 
-Review the [preview 2 QA record](qa-preview-2.md). Rehearse the [Windows checks and 24-hour soak](release-candidate.md) on an authorized test PC. Include offline, lock, sleep, focus change, foreground Excel, quiet hours, Edge and Chrome headless operation, private Teams receipts and a restored draft. Use synthetic data. Keep unsupported integrations off if policy blocks them.
+Review the [current QA record](qa-6-preview.md). Rehearse the [Windows checks and 24-hour soak](release-candidate.md) on an authorized test PC. Include offline, lock, sleep, focus change, foreground Excel, quiet hours, Edge and Chrome headless operation, private Teams receipts and a restored draft. Use synthetic data. Keep unsupported integrations off if policy blocks them.

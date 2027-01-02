@@ -34,7 +34,7 @@ def stage(job, manifest, directory):
                 "Secondary inputs need a fresh run after upgrading.")
         return {}
     directory.mkdir(mode=0o700,exist_ok=True)
-    sources = [files(s) for s in job["steps"]]
+    sources = [[Path(k) for k in manifest] if s["op"]=="collect" else files(s) for s in job["steps"]]
     require({str(p) for group in sources for p in group}==set(manifest),
             "The input list changed. Submit a fresh run.")
     copies = {}

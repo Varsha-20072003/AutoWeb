@@ -42,7 +42,6 @@ window.addEventListener('beforeunload',event=>{
     event.returnValue=true;
   }
 });
-const views=screens;
 async function api(action,args={}) {
   const res=await fetch('/api',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,...args})});
   if(res.status===403)sessionStorage.removeItem('awRunner');
@@ -76,6 +75,7 @@ function tile(label,n,ic) {
 function runSummary(r){
   const parts=[date(r.created)];
   if(r.step)parts.push('Step '+r.step);
+  if(r.status==='running'&&state.estimates[r.job]!=null)parts.push('Usually '+state.estimates[r.job]+' s in total');
   if(r.started&&r.finished)parts.push(Math.max(0,r.finished-r.started).toFixed(1)+' s');
   if(r.message)parts.push(r.message);
   else if(r.status==='review')parts.push('Waiting for approval');
@@ -95,7 +95,8 @@ function runs(list,placeholder='No runs here yet.') {
 }
 function scheduleText(j){
   const next=state.schedule[j.id];
-  return desc(j.trigger)+(next?' · Next '+date(next):'');
+  const estimate=state.estimates[j.id];
+  return desc(j.trigger)+(next?' · Next '+date(next):'')+(estimate!=null?' · Usually '+estimate+' s':'');
 }
 function byNext(a,b){return (state.schedule[a.id]??Infinity)-(state.schedule[b.id]??Infinity)}
 function jobList(jobs) {
@@ -133,7 +134,7 @@ function dashboard(){
   const count=s=>state.runs.filter(r=>s.includes(r.status)).length;
   const first=state.jobs.length===0;
   const stats=tile('Completed today',state.completedToday,'check')+tile('In queue',count(['queued','running']),'clock')+tile('Needs review',count(['review','uncertain','held']),'Approvals')+tile('Active jobs',state.jobs.filter(j=>j.enabled).length,'Automations');
-  return title('My day','Live activity and reports on this laptop.',b('nav','Record task','Record','','Record'))+
+  return title('My day','Live activity and reports on this laptop.',aid('check','Check my computer')+b('nav','Record task','Record','','Record'))+
     homeStart()+`<div class="stats">${stats}</div>`+state.runs.map(waits).join("")+quickPanel()+
     (first?`<section class="welcome"><div><span class="eyebrow">Quick start &nbsp; / &nbsp; 1 minute</span><h2>Make your first report</h2><p>Turn three sample rows into an Excel workbook. No accounts or files needed.</p></div>${b('demo','Run sample','','primary','play')}</section>`:'')+
     `<div class="columns section"><section class="panel"><div class="row"><h2>Recent runs</h2>${b('nav','View history','History','small quiet','arrow')}</div>${runs(state.runs.slice(0,5))}</section>
@@ -143,15 +144,7 @@ function dashboard(){
 let headerPaused;
 function header(){
   // Preserve keyboard focus and pending clicks across asynchronous status updates.
-  const nav=$('#nav');
-  if(!nav.childElementCount)nav.innerHTML=views.map(k=>(navGroup[k]?'<small>'+navGroup[k]+'</small>':'')+
-    b('nav',k,k,page===k?'active':'',k)).join('');
-  for(const item of nav.querySelectorAll('button')){
-    const here=item.dataset.id===page;
-    item.classList.toggle('active',here);
-    if(here)item.setAttribute('aria-current','page');
-    else item.removeAttribute('aria-current');
-  }
+  navigation();
   $('#crumb').textContent='Studio   /   '+page;
   if(headerPaused===!!state.paused)return;
   headerPaused=!!state.paused;
@@ -166,6 +159,8 @@ function render(){
   if(page==='Record')return recorder();
   let html=additional();
   if(page==='Home')html=dashboard();
+  if(page==='Create')html=createHub();
+  if(page==='Recovery')html=recoveryView();
   if(page==='Copilot')html=copilotView();
   if(page==='Library')html=libraryView();
   if(page==='Templates')html=title('Templates','Start with an example. Review its settings before enabling it.')+`<div class="grid section">${cards(meta.templates)}</div>`;
@@ -188,7 +183,7 @@ function render(){
     ${c.windows?b('startup',c.startup?'Disable start at sign-in':'Start at sign-in'):''}
     <div class="section">${bar(b('theme','Switch theme')+b('prune','Clean history')+b('diagnostics','Export diagnostics')+b('exit','Exit runner','','danger'))}</div></section>`;
   }
-  if(page==='Settings')html+=preferencesView();
+  if(page==='Settings')html+=bar(aid('check','Check my computer'))+preferencesView();
   if(page==='Schedule')html+=scheduling();
   if(page==='Approvals')html+=state.runs.map(waits).join('');
   view.innerHTML=(tips?`<div class="callout">${e(tips)}</div>`:'')+html;
@@ -196,9 +191,9 @@ function render(){
   if(page==='History')filterHistory();
 }
 
-const labels={numbers:'Numeric columns, comma separated',date:'Column with the report date (YYYY-MM-DD)',total:'Column to total',subject:'Subject of the unsent email',profile:'Browser profile (jobs or jobs-name)',template:'Reviewed SELECT with IN (:accounts)',batch:'IDs per batch (1–500)',parallel:'Verified SQL editors (1–6, default 1)',allowedColumns:'Permitted report columns, comma separated',skip:'Steps to skip',name:'Name',id:'Job ID',source:'Source file',kind:'Start this task',time:'Time',days:'Days (Mon = 0)',minutes:'Every N minutes',window:'Time window (09:00-17:00)',job:'After this task',catchup:'Catch up once after sleep',priority:'Priority (0–10)',expires:'Expire after minutes (0 = never)',timeout:'Time limit in seconds',control:'Control name or #automationId',folder:'Folder',pattern:'File pattern',app:'Full application path',title:'Exact window title',url:'Approved website URL',each:'Export each SELECT',create:'Allow reviewed CREATE TABLE AS',required:'Required columns, comma separated',key:'ID column',css:'CSS selector',file:'Second file',sheet:'Worksheet',minimum:'Minimum rows',expected:'Exact row count',nameOutput:'Report filename',args:'Arguments as a JSON list',flow:'Browser steps (JSON)',inputs:'Input values (JSON)',approvals:'Approved action names (JSON list)'};
+const labels={outputKey:'Output key for receipts',highlightBelow:'Highlight amounts below',pivot:'Add totals by group',bindings:'SQL dates or integers (JSON object)',alternatives:'Other approved wait controls (JSON list)',pairBy:'Pair reports by',numbers:'Numeric columns, comma separated',date:'Column with the report date (YYYY-MM-DD)',total:'Column to total',subject:'Subject of the unsent email',profile:'Browser profile (jobs or jobs-name)',template:'Reviewed SELECT with IN (:accounts)',batch:'IDs per batch (1–500)',parallel:'Verified SQL editors (1–6, default 1)',allowedColumns:'Permitted report columns, comma separated',skip:'Steps to skip',name:'Name',id:'Job ID',source:'Source file',kind:'Start this task',time:'Time',days:'Days (Mon = 0)',minutes:'Every N minutes',window:'Time window (09:00-17:00)',job:'After this task',catchup:'Catch up once after sleep',priority:'Priority (0–10)',expires:'Expire after minutes (0 = never)',timeout:'Time limit in seconds',control:'Control name or #automationId',folder:'Folder',pattern:'File pattern',app:'Full application path',title:'Exact window title',url:'Approved website URL',each:'Export each SELECT',create:'Allow reviewed CREATE TABLE AS',required:'Required columns, comma separated',key:'ID column',css:'CSS selector',file:'Second file',sheet:'Worksheet',minimum:'Minimum rows',expected:'Exact row count',nameOutput:'Report filename',args:'Arguments as a JSON list',flow:'Browser steps (JSON)',inputs:'Input values (JSON)',approvals:'Approved action names (JSON list)'};
 const numeric=['parallel','batch','minutes','priority','expires','timeout','minimum','expected','x','y','endX','endY','width','height','size','skip','dpi','seconds','limit'];
-const objects=['flow','args','inputs','approvals','columns','days'];
+const objects=['bindings','alternatives','flow','args','inputs','approvals','columns','days'];
 const triggerNames={after_all:'After all selected tasks finish',monthly:'Monthly',manual:'When I click Run',watch:'When a file arrives or changes',daily:'Every day',weekdays:'On weekdays',interval:'Every few minutes',startup:'When AutoWeb starts',after:'After another task succeeds',application:'When an app opens'};
 function field(path,k,v,choices){
   const title=(path.includes('.flow.')&&k==='key'?'Key to press':labels[k])||k.replace(/[A-Z]/g,m=>' '+m.toLowerCase()).replace(/^./,m=>m.toUpperCase());
@@ -214,8 +209,8 @@ function field(path,k,v,choices){
       `<label><input type="checkbox" data-day="${i}" ${days.includes(i)?'checked':''}>${name}</label>`).join('')}</fieldset>`;
   }
   if(k==='catchup'&&v==null)v=true;
-  if(['catchup','descending','create','each'].includes(k))return `<label><input ${attr} type="checkbox" ${v?'checked':''}>${title}</label>`;
-  const opts=choices||({mode:['left','inner','missing','changes'],day:['first-weekday','last-weekday','last',...Array.from({length:31},(_,i)=>i+1)],browser:meta.capabilities.browsers.length?[...new Set([...meta.capabilities.browsers,'edge','chrome'])]:['edge','chrome'],kind:meta.triggers,action:meta.desktop,limit:meta.limits,operator:['+','-','*','/'],job:state.jobs.filter(j=>j.id!==draft?.id).map(j=>j.id)})[k];
+  if(['pivot','catchup','descending','create','each'].includes(k))return `<label><input ${attr} type="checkbox" ${v?'checked':''}>${title}</label>`;
+  const opts=choices||({pairBy:['arrival','date'],mode:['left','inner','missing','changes'],day:['first-weekday','last-weekday','last',...Array.from({length:31},(_,i)=>i+1)],browser:meta.capabilities.browsers.length?[...new Set([...meta.capabilities.browsers,'edge','chrome'])]:['edge','chrome'],kind:meta.triggers,action:meta.desktop,limit:meta.limits,operator:['+','-','*','/'],job:state.jobs.filter(j=>j.id!==draft?.id).map(j=>j.id)})[k];
   let input;
   if(opts)input=`<select ${attr}>${v==null?'<option value="">Choose…</option>':''}${opts.map(o=>`<option value="${e(o)}" ${v===o?'selected':''}>${e(k==='kind'?triggerNames[o]:k==='job'?jobName(o):o)}</option>`).join('')}</select>`;
   else if(objects.includes(k)||k==='message'||k==='template')input=`<textarea ${attr} spellcheck="false">${e(val)}</textarea>`;
@@ -250,27 +245,28 @@ function edit(job,replace=false){
 function actionFields(s,i,def){
   if(s.op==='web'&&Array.isArray(s.flow?.steps))return webFields(s,i);
   const p='steps.'+i+'.';
-  if(s.op!=='desktop')return fields(p,s,def.fields.join(' '));
+  if(s.op!=='desktop')return fields(p,s,def.fields.join(' ')+(s.outputKey||draft.version===2&&def.fields.includes('name')?' outputKey':''));
   const point='x y width height dpi';
-  const extra={wait:'control',invoke:'control',fill:'control value',move:'x y width height',
+  const extra={wait:'control seconds alternatives',invoke:'control',fill:'control value',move:'x y width height',
     click:point,double:point,drag:point+' endX endY',scroll:point+' value'};
   let html=fields(p,s,'action app'+(s.action==='launch'?'':' title')+' '+(extra[s.action]||''));
   if(s.action==='shortcut')html+=field(p+'value','value',s.value,['Ctrl+C','Ctrl+V','Ctrl+A','Ctrl+S','Ctrl+O','Enter','Tab','Escape','Down','Up']);
-  if(s.action==='wait')html+='<p>Wait up to 15 seconds for the window and optional control.</p>';
+  if(s.action==='wait')html+='<p>Wait up to 15 seconds by default. Alternatives apply to read-only waits. An exact unique control is required for each write.</p>';
   if(s.action==='scroll')html+='<p>Use 120 to scroll up one notch or −120 to scroll down.</p>';
   return html;
 }
 function build(){
   const t=draft.trigger;
-  let extra={after_all:'jobs',monthly:'time day holidays catchup',watch:'folder pattern',interval:'minutes catchup',daily:'time days holidays catchup',weekdays:'time days holidays catchup',application:'app',after:'job'}[t.kind]||'';
+  let extra={after_all:'jobs pairBy',monthly:'time day holidays catchup',watch:'folder pattern',interval:'minutes catchup',daily:'time days holidays catchup',weekdays:'time days holidays catchup',application:'app',after:'job'}[t.kind]||'';
   if(draft.version===2)extra=extra.replace(' catchup','');
   view.innerHTML=title(original?'Edit task':'New task','Choose a trigger, add steps and preview the plan.',b('lib-keep','Keep draft')+b('undo','Undo')+b('redo','Redo')+b('plan','Preview')+b('save','Save task','','primary','check'))+
   `<div class="columns section"><div><section class="panel"><h2>1 &nbsp; Task setup</h2><small id="draftStatus">${state.library.autosave?'Autosave enabled':'Use Keep draft to save your progress.'}</small>${fields('',draft,'name id')}${fields('trigger.',t,'kind '+extra)}
   ${!['watch','after'].includes(t.kind)?field('source','source',draft.source):''}
   <p>Relative paths start in your local workspace. Leave the source blank for tasks without a file.</p>
   ${setupPanel()}
+  ${draft.source!=null||draft.steps[0]?.op==='read'?inputPanel():''}
   <details><summary>Scheduling and limits</summary>${fields('',draft,'priority timeout expires')}${field('trigger.window','window',t.window)}</details></section>
-  <section class="panel section"><div class="row"><h2>2 &nbsp; Actions</h2><small>Drag to reorder</small></div>${draft.steps.map((s,i)=>{
+  <section class="panel section"><div class="row"><h2>2 &nbsp; Actions</h2>${aid('reuse','Insert saved steps')}</div>${draft.steps.map((s,i)=>{
     const def=meta.actions[s.op];
     return `<details class="${['if_rows','otherwise','end_if'].includes(s.op)?'branch':''}" draggable="true" data-step="${i}" ${i===draft.steps.length-1?'open':''}><summary><span class="mark">${String(i+1).padStart(2,'0')}</span>${e(def.label)}</summary>
     ${def.review?'<p class="callout">Review required before the first live run.</p>':''}
@@ -282,7 +278,7 @@ function build(){
     ${bar((canSample(i)?tool('sampleRows','Preview rows to here',i):'')+b('up','Move up',i,'small')+b('down','Move down',i,'small')+b('duplicate','Duplicate',i,'small')+b('remove','Remove',i,'small danger'))}</details>`;
   }).join('')||empty('Pick an action from the library.','plus')}
   ${bar(b('plan','Preview steps')+b('save','Save task','','primary','check'))}</section></div>
-  <section class="panel sticky"><details class="outline"><summary>Flow outline · ${draft.steps.length} steps</summary><div id="branchPreview">${branchPreview()}</div></details>
+  <section class="panel sticky"><details class="outline" open><summary>Flow outline · ${draft.steps.length} steps</summary><div id="branchPreview">${branchPreview()}</div></details>
   <h2>Action library</h2><p>Choose an action to add it to your task.</p><input type="search" id="search" aria-label="Search actions" placeholder="Search actions…"><div id="library">${Object.entries(meta.actions).map(([k,v])=>b('add',v.label,k,'add small quiet','plus')).join('')}</div></section></div>`;
   if(original)$('[data-path=id]').readOnly=true;
 }
@@ -382,7 +378,7 @@ function recorder(){
     `<div class="columns section"><section class="panel"><h2>Browser recorder</h2><p>Open an approved site, start recording, then perform the steps in the new window. Entered values become variables.</p>
     ${fields('unused.',{browser:meta.capabilities.browsers[0]||'edge'},'browser url').replaceAll('data-path="unused.','id="record-')}
     ${bar(b('record-open','Open website')+b('record-start','Start recording','','primary')+b('record-stop','Finish')+b('record-cancel','Cancel'))}<p id="recmsg"></p></section>
-    <section class="panel"><h2>Windows recorder</h2><p>Choose a window. Hover over each control and press Ctrl+Alt+F8 to capture it. No typing is recorded.</p>
+    <section class="panel"><h2>Windows recorder</h2><p>Select up to eight unique windows. Switch between them as you work. Hover over each control and press Ctrl+Alt+F8 to capture it. No typing is recorded.</p>
     ${meta.capabilities.windows?b('windows','List windows')+'<div id="windowList"></div><p id="captureInfo"></p>'+b('disarm','Finish and edit'):'<p>Available on Windows 11.</p>'}</section></div>`;
   updateRecorder();
 }
@@ -403,9 +399,9 @@ function updateRecorder(){
     busy?'Finish the current run or capture first.':'';
   if($('#captureInfo'))$('#captureInfo').textContent=state.alert;
 }
-function download(name,text){
+function download(name,text,type='text/plain'){
   const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob([text],{type:'text/plain'}));
+  a.href=URL.createObjectURL(new Blob([text],{type}));
   a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }
 function newJob(steps=[]){edit({id:'',name:'',version:1,trigger:{kind:'manual'},steps})}
@@ -425,6 +421,8 @@ async function inspect(id){
   const approval=run.status==='review', uncertain=run.status==='uncertain';
   const warning=approval?'Review every action and the exact file. Python can act with your full account permissions. Delivery may share data externally. Only approve authorized work.':uncertain?'Check the application and verify the outcome before clearing this hold. Resolving does not repeat the action.':'';
   popup(job.name,`<p>${date(run.created)} · ${e(run.status)} · Step ${run.step}</p><p>${e(run.message)}</p>${warning?`<div class="callout">${warning}</div>`:''}
+    ${run.files?.length?'<pre>'+e(run.files.map(f=>f.name+' → '+f.path).join('\n'))+'</pre>':''}
+    ${run.status==='done'&&run.files?.length?bar(run.files.map(f=>aid('download','Save '+f.name,id+':'+f.name)).join('')):''}
     ${run.checkpoints?.length?'<pre>'+e(pretty(run.checkpoints))+'</pre>':''}
     ${run.guidance?`<p class="callout">${e(run.guidance)}</p>`:''}
     ${run.sqlDate?'<p>SQL date for {{today}} is '+e(run.sqlDate)+'. Retries keep this date.</p>':''}
@@ -452,6 +450,7 @@ async function click(cmd,id){
     return popup('Discard your draft?','<p>Save this task first if you want to keep your changes.</p>',
       b('close','Keep editing','','primary')+b('leaveDraft','Keep draft and leave')+b('discard','Discard changes','','danger'));
   }
+  if(cmd.startsWith('assist-'))return assistant(cmd.slice(7),id);
   if(cmd.startsWith('aw-'))return extras(cmd.slice(3),id);
   if(cmd.startsWith('lib-'))return libraryCommand(cmd.slice(4),id);
   if(cmd.startsWith('cp-'))return copilotCommand(cmd,id);
@@ -516,6 +515,7 @@ async function click(cmd,id){
       if(invalid){invalid.reportValidity();return}
       const actions=await api('plan',{job:draft});
       return popup(cmd==='save'?'Save this automation?':'Offline preview',`<p>${e(draft.name)} · ${e(desc(draft.trigger))}</p>
+        ${summaryPanel(draft)}${difference(draft,state.jobs.find(j=>j.id===original))}
         ${actions.map(s=>`<div class="list">${s.step}. ${e(s.action)} ${s.review?badge('review','Review'):''}</div>`).join('')}
         <p>No actions executed. A preview checks the definition, not live controls or query results.</p>`,
         cmd==='save'&&draft.version===2?b('commit','Save for testing','off','primary'):cmd==='save'?b('commit','Save disabled','off')+b('commit','Save and enable','on','primary'):'');
@@ -531,8 +531,8 @@ async function click(cmd,id){
     case 'decide':await api('review',{id:inspected.id,token:inspected.approval,decision:id});modal.close();break;
     case 'options':{
       versions=await api('versions',{id});
-      return popup(j.name,`<p>${e(desc(j.trigger))}</p>${j.version===2?tool('test','Supervised test',id)+(state.linked.includes(id)?tool('unlink','Stop Teams feedback',id):tool('link','Link Teams feedback',id)):''}${bar(b(j.enabled?'disable':'enable',j.enabled?'Disable':'Enable',id)+b('revoke','Revoke trust',id)+b('clone','Duplicate',id))}<h3 class="section">Export</h3><p>Definitions may contain local paths and private values. Keep them on approved storage.</p>${bar(['JSON','Python','JavaScript'].map(k=>b('export'+k,k,id)).join(''))}
-        <h3 class="section">Versions</h3>${versions.map((v,i)=>`<div class="list">${date(v.saved)} ${b('restore','Open revision',id+':'+i,'small')}</div>`).join('')}`);
+      return popup(j.name,`${summaryPanel(j)}${j.version===2?tool('test','Supervised test',id)+(state.linked.includes(id)?tool('unlink','Stop Teams feedback',id):tool('link','Link Teams feedback',id)):''}${bar(b(j.enabled?'disable':'enable',j.enabled?'Disable':'Enable',id)+b('revoke','Revoke trust',id)+b('clone','Duplicate',id))}<h3 class="section">Export</h3><p>Definitions may contain local paths and private values. Keep them on approved storage.</p>${bar(['JSON','Python','JavaScript'].map(k=>b('export'+k,k,id)).join(''))}
+        <h3 class="section">Versions</h3>${versions.map((v,i)=>`<div class="list">${date(v.saved)} ${aid('compare','Compare',id+':'+i)} ${b('restore','Open revision',id+':'+i,'small')}</div>`).join('')}`);
     }
     case 'restore':{
       const [key,i]=id.split(':');
@@ -551,12 +551,13 @@ async function click(cmd,id){
       return;
     }
     case 'retry':await api('retry',{id});modal.close();toast('Queued a new attempt. Check Approvals.');break;
-    case 'diagnostics':return download('autoweb-diagnostics.json',pretty({version:meta.version,capabilities:meta.capabilities,hotkey:state.hotkey,history:state.runs.map(({status,step})=>({status,step}))}));
+    case 'diagnostics':return download('autoweb-diagnostics.json',pretty({version:meta.version,capabilities:meta.capabilities,checks,hotkey:state.hotkey,history:state.runs.map(({status,step})=>({status,step}))}));
     case 'import':return popup('Import a definition','<p>Imported jobs open as drafts. Review all steps before saving.</p><input type="file" id="importFile" accept=".json">',b('readFile','Open draft'));
     case 'readFile':{
       const file=$('#importFile').files[0];
       if(!file||file.size>1000000)throw Error('Choose a JSON file under 1 MB.');
       const job=JSON.parse(await file.text());
+      if(job.version===3)return recipeInputs(job);
       await api('plan',{job});modal.close();return edit(job);
     }
     case 'enable':case 'disable':await api('enable',{id,enabled:cmd==='enable'});modal.close();break;
@@ -573,17 +574,22 @@ async function click(cmd,id){
       if(cmd==='record-stop'){
         const writes=['fill','press','click','download','check','uncheck','select'];
         for(const step of result.steps)if(writes.includes(step.action))step.approval='recorded';
-        return newJob([{op:'web',flow:result,browser,inputs:{},approvals:['recorded']}]);
+        return edit({version:2,name:'Browser routine',id:'',trigger:{kind:'manual'},policy:{mode:'assisted'},
+          steps:[{op:'web',flow:result,browser,inputs:{},approvals:['recorded']}]});
       }
       if(cmd==='record-cancel')toast('Recording cancelled.');
       break;
     }
     case 'windows':{
       const items=await api(cmd);
-      $('#windowList').innerHTML=`<select id="window">${items.map(w=>`<option value="${w.hwnd}">${e(w.title)} — ${e(w.app)}</option>`).join('')}</select><label><input id="named" type="checkbox" checked>Named controls only</label>${b('arm','Start capture')}`;return;
+      $('#windowList').innerHTML=`<select id="window" multiple size="6" aria-label="Allowed windows">${items.map(w=>`<option value="${w.hwnd}">${e(w.title)} — ${e(w.app)}</option>`).join('')}</select><label><input id="named" type="checkbox" checked>Named controls only</label>${b('arm','Start capture')}`;return;
     }
-    case 'arm':if(!$('#window')?.value)throw Error('Choose a window to capture.');await api('arm',{hwnd:+$('#window').value,named:$('#named').checked});toast('Capture armed. Press Ctrl+Alt+F8 on each target.');break;
-    case 'disarm':return newJob(await api(cmd));
+    case 'arm':if(!$('#window')?.value)throw Error('Choose a window to capture.');await api('arm',{windows:Array.from($('#window').selectedOptions,o=>+o.value),named:$('#named').checked});toast('Capture armed. Press Ctrl+Alt+F8 on each target.');break;
+    case 'disarm':{
+      const steps=await api(cmd);
+      if(!steps.length){toast('No controls captured.');break}
+      return edit({version:2,name:'Windows routine',id:'',trigger:{kind:'manual'},policy:{mode:'interactive'},steps});
+    }
     case 'run':case 'stop':case 'pause':case 'resume':await api(cmd);toast(cmd==='stop'?'Queue paused. Check interrupted operations.':'Runner updated');break;
   }
   await refresh(true);
@@ -609,7 +615,7 @@ async function refresh(force=false){
   state=updated;
   const next=JSON.stringify(state);
   if(force||next!==cache){
-    if(['Builder','Record'].includes(page)){
+    if(['Builder','Record','Create'].includes(page)){
       header();
       if(page==='Record')updateRecorder();
     }else if(page==='History'&&$('#historySearch')&&!force){
@@ -683,7 +689,7 @@ async function copilotCommand(cmd,id){
   const c=state.copilot, aliases=Object.keys(c.catalog);
   const send=(op,args={})=>api('copilot',{op,...args});
   switch(cmd){
-    case 'cp-lookup':return edit({version:2,id:'',name:'CSV lookup',trigger:{kind:'manual'},policy:{mode:'assisted'},steps:[{op:'lookup',name:'balance_report.xlsx',key:'account_number',batch:100,
+    case 'cp-lookup':modal.close();return edit({version:2,id:'',name:'CSV lookup',trigger:{kind:'manual'},policy:{mode:'assisted'},steps:[{op:'lookup',name:'balance_report.xlsx',key:'account_number',batch:100,
       browser:'edge',template:'SELECT account_number, balance FROM approved_view WHERE account_number IN (:accounts)'}]});
     case 'cp-doc':return download('AutoWeb-Copilot-Instructions.md',c.instructions);
     case 'cp-check':{
@@ -843,7 +849,7 @@ function branchPreview(){
   return draft.steps.map((s,i)=>{
     if(['otherwise','end_if'].includes(s.op))depth=Math.max(0,depth-1);
     const label=s.op==='if_rows'?'If rows ≥ '+(s.minimum??'?'):meta.actions[s.op].label;
-    const html=b('jump',String(i+1)+'. '+('↳ '.repeat(depth))+label,i,'quiet small');
+    const html='<div class="flowNode">'+b('jump',String(i+1)+'. '+('↳ '.repeat(depth))+label,i,'quiet small')+'</div>';
     if(s.op==='if_rows'||s.op==='otherwise')depth=Math.min(8,depth+1);
     return html;
   }).join('');

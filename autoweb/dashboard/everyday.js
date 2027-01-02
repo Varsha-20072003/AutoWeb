@@ -7,8 +7,6 @@ const tool=(cmd,label,id='',cls='small')=>b('aw-'+cmd,label,id,cls);
 const opt=(k,v,choices)=>`<select id="${k}">${Object.entries(choices).map(([key,title])=>`<option value="${e(key)}" ${v===key?'selected':''}>${e(title)}</option>`).join('')}</select>`;
 const tick=(k,label,on)=>`<label class="tick"><input type="checkbox" id="${k}" ${on?'checked':''}>${e(label)}</label>`;
 const promptField=(k,label,v='',hint='')=>`<label>${e(label)}<input id="${k}" value="${e(v)}" placeholder="${e(hint)}"></label>`;
-const navGroup={Home:'Workspace',Explore:'Create',Activity:'Run & review',Connections:'Manage'};
-const screens=['Home','Automations','Schedule','Inbox','Explore','Templates','Copilot','Record','Library','Academy','Activity','Reports','Approvals','History','Connections','Troubleshooting','Settings'];
 const goals=[
  ['Excel & CSV','Make a formatted workbook from a local table.','report','csv excel workbook chart convert file'],
  ['SQL Lab','Run a reviewed query and check its results.','History','run sql query database download daily'],
@@ -33,7 +31,7 @@ const lessons=[
 function homeStart(){
   return `<section class="launchpad"><div><small>CREATE A WORKFLOW</small><h2>What would you like to do?</h2>
    <p>Start with a goal, try the sample or review a proposal from Teams.</p>
-   ${bar(tool('guide','Guided setup','','primary')+b('nav','Explore all tools','Explore')+b('nav','Design with Copilot','Copilot'))}</div>
+   ${bar(b('nav','Describe a task','Create','primary')+tool('guide','Guided setup')+b('nav','Explore all tools','Explore')+b('nav','Design with Copilot','Copilot'))}</div>
    <div class="route"><strong>01</strong> Choose a task <strong>02</strong> Test it yourself <strong>03</strong> Set your schedule</div></section>`;
 }
 function goalsView(){
@@ -51,13 +49,16 @@ function discover(){
        <p>${e(actionTip(k))}</p>${tool('try','Open example',k)}</details>`}).join('')}</section><p class="section" id="noTools" hidden>No matches. Try a shorter search.</p>`;
 }
 const actionNotes={
+  checkpoint:'Save local rows for an explicit retry. Changed inputs or a modified checkpoint block reuse.',
+  delta:'Compare unique IDs with this task’s last successful regular run. Only new and changed rows continue. An optional numeric column adds previous_value, difference and change. Its previous value stays in the local workspace. The first run includes everything.',
+  collect:'Use as the first step of After all. It combines the last table from each prerequisite. Enter Data for Excel reports with a summary sheet. Choose date matching for late reports.',
   match:'Start with a primary file and a reference. A unique ID links the rows. Choose changes for a difference report.',
   stream:'Validate a large file and write the result directly to disk. Use Read before further table work.',
   sample:'Creates three rows with region and amount. No input file is needed.',
   read:'Load the current input or the last exported table. Select a worksheet by name for Excel.',
   validate:'Reject missing fields, duplicate identifiers or an unexpected number of rows.',
   quality:'Check finite numbers, an ISO date matching the report day or a numeric total.',
-  workbook:'Build a two-sheet report with a SUM formula and a chart of the first 50 records.',
+  workbook:'Build a workbook with a chart of the first 50 records. Add grouped totals or flag values below a threshold.',
   mail:'Create an unsent .eml file without recipients. No mail leaves this computer.',
   clean:'Remove duplicate rows and trim spaces. Pick an ID to deduplicate by one field.',
   filter:'Keep rows with a matching value in the chosen column.',sort:'Order the working table by one column.',
@@ -69,7 +70,7 @@ const actionNotes={
   split:'Create several numbered CSVs, each with up to the chosen number of rows.',
   archive:'Keep a copy of the original input in Archive.',copy:'Copy the source under a new name inside this run.',
   lookup:'Use a CSV of numeric text IDs with a reviewed SELECT. Check missing IDs in the resulting workbook.',
-  sql:'Select a local SQL file and an approved SQL Lab site. CREATE needs separate permission. Changes require another test.',
+  sql:'Select a local SQL file and an approved SQL Lab site. CREATE needs separate permission. For {{param.n}}, try bindings {"n":10}. Dates use YYYY-MM-DD.',
   python:'Review the complete source. The child process has your account permissions. Output is captured to text files.',
   monitor:'Check that expected text appears in one selected field.',download:'Wait for a file from an approved page and save it to the run folder.',
   web:'Record a browser routine or enter a reviewed workflow. Each row can supply recorded inputs.',
@@ -130,7 +131,7 @@ function additional(){
  if(page==='Activity')return title('Live activity','Every active run, including work waiting for you.')+
    active.map(waits).join('')+`<section class="panel section">${runs(active,'Nothing running right now.')}</section>`;
  if(page==='Reports')return title('Reports','Open an output or preview up to 20 rows on this computer.')+
-   `<section class="panel section">${state.runs.filter(r=>r.output&&['done','held'].includes(r.status)).map(r=>`<div class="list">${mark('report')}<div><h3>${e(jobName(r.job))}</h3><small>${date(r.finished)} · ${e(r.status)} ${e(state.feedback[r.id]||'')}</small></div>${tool('report','Preview',r.id)}${b('inspect','Details',r.id,'small')}</div>`).join('')||empty('Run a sample from Home to create your first report.')}</section>`;
+   `<section class="panel section">${state.runs.filter(r=>r.output&&['done','held'].includes(r.status)).map(r=>`<div class="list">${mark('report')}<div><h3>${e(jobName(r.job))}</h3><small>${date(r.finished)} · ${e(r.status)} ${e(state.feedback[r.id]||'')}</small></div>${bar(tool('report','Preview',r.id)+(r.status==='done'?aid('report','File options',r.id):'')+b('inspect','Details',r.id,'small'))}</div>`).join('')||empty('Run a sample from Home to create your first report.')}</section>`;
  if(page==='Connections')return title('Connections','Your saved locations and the connections available on this laptop.')+
    `<div class="grid section"><article class="card"><h3>Installed browsers</h3><p>${e(meta.capabilities.browsers.join(', ')||'No standard browser detected')}</p>${b('nav','Record a task','Record')}</article>
    <article class="card"><h3>Private chat</h3><p>Verified · ${e(state.copilot.tested.join(', ')||'None yet')}</p>${b('nav','Set up Copilot','Copilot')}</article>
@@ -195,7 +196,8 @@ function canSample(i){
  const supported=['read','sample','clean','filter','map','calculate','sort','group','validate','quality'];
  return ['sample','read'].includes(draft.steps[0]?.op)&&draft.steps.slice(0,i+1).every(s=>supported.includes(s.op));
 }
-function beginGuide(id){
+function beginGuide(id,suggested=false){
+ if(!suggested){goalHint='';selectedSchedule='manual';scheduleAt='09:00'}
  const i=Number(id);
  if(i===3||i===4){modal.close();return go('Record')}
  if(i===5){modal.close();return go('Copilot')}
@@ -205,6 +207,8 @@ function beginGuide(id){
   promptField('keyCol',i===2?'Unique identifier':'Label column',i===2?'id':'region')+(i===0?promptField('amountCol','Amount column','amount'):'');
  return popup(goals[i][0],`<p>1 · Choose inputs and output. The builder opens next so you can review actions, timing and permissions.</p>${files}
  ${promptField('guideName','Task name',goals[i][0]+' report')}${promptField('guideOutput','Output filename','report.xlsx')}
+ <label>When ${opt('guideWhen',selectedSchedule,{manual:'On demand',daily:'Daily',weekdays:'Weekdays'})}</label>${promptField('guideTime','Time if scheduled',scheduleAt)}
+ ${i===0?tick('guidePivot','Add a sheet of grouped totals',/pivot|group|total/.test(goalHint)):''}
  <p>2 · Save for testing. 3 · Run a supervised test and verify the result before you activate the schedule.</p>`,tool('create','Open in builder','','primary'));
 }
 function fromGuide(){
@@ -212,9 +216,11 @@ function fromGuide(){
  const job={name,id:name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,60),
    version:2,policy:{mode:chosen===1?'assisted':'silent'},trigger:{kind:'manual'},steps:[]};
  const out=$('#guideOutput').value;
+ const kind=$('#guideWhen').value;
+ if(kind!=='manual')job.trigger={kind,time:$('#guideTime').value};
  if(chosen!==6)job.source=$('#guideFile').value;
  const key=$('#keyCol')?.value;
- if(chosen===0)job.steps=[{op:'read'},{op:'workbook',name:out,column:$('#amountCol').value,key}];
+ if(chosen===0)job.steps=[{op:'read'},{op:'workbook',name:out,column:$('#amountCol').value,key,pivot:$('#guidePivot').checked}];
  if(chosen===1)job.steps=[{op:'sql',url:$('#guideUrl').value,browser:'edge',limit:10},{op:'read'},{op:'validate'},{op:'export',name:out}];
  if(chosen===2)job.steps=[{op:'match',file:$('#reference').value,mode:'changes',key,name:out}];
  if(chosen===6)job.steps=[{op:'sample'},{op:'group',key:'region',column:'amount'},{op:'export',name:out}];
@@ -224,7 +230,7 @@ function exampleStep(op){
  const t=meta.templates.find(j=>j.steps.some(s=>s.op===op));
  if(t&&op!=='lookup')return edit({...structuredClone(t),version:2,id:'',policy:{mode:'assisted'}});
  const workbook={op:'workbook',key:'region',column:'amount',name:'chart.xlsx'};
- const examples={quality:{op,numbers:'amount',total:'amount',equals:'48'},workbook,mail:{op,subject:'Weekly report',message:'Please review the attached report.'},
+ const examples={delta:{op,key:'region'},quality:{op,numbers:'amount',total:'amount',equals:'48'},workbook,mail:{op,subject:'Weekly report',message:'Please review the attached report.'},
     filter:{op,column:'region',equals:'North'},sort:{op,column:'amount'},clean:{op},map:{op,columns:{amount:'value'}},
     calculate:{op,left:'amount',right:'amount',column:'double',operator:'+'},delay:{op,seconds:1},split:{op,size:2},
     guard:{op,minimum:1,skip:1},match:{op,file:'Inbox/old.csv',key:'id',name:'joined.csv',mode:'left'},
@@ -234,6 +240,8 @@ function exampleStep(op){
  if(input){job.source='Inbox/input.csv';job.steps[0]={op:'read'}}
  if(['match','stream'].includes(op))job.steps.shift();
  if(['if_rows','otherwise','end_if'].includes(op))job.steps=[{op:'sample'},{op:'if_rows',minimum:2},workbook,{op:'otherwise'},{op:'export',name:'small.xlsx'},{op:'end_if'}];
+ if(op==='delta')job.steps.splice(1,0,{op:'group',key:'region',column:'amount'});
+ if(op==='collect'){job.steps=[{op}];job.trigger={kind:'after_all',jobs:[],pairBy:'date'}}
  if(op==='lookup')return copilotCommand('cp-lookup','');
  if(!['if_rows','otherwise','end_if','workbook','match','stream'].includes(op))job.steps.push({op:'export',name:'sample.xlsx'});
  edit(job);
@@ -268,15 +276,19 @@ async function extras(cmd,id){
  case 'repair':case 'design':repairRun=cmd==='repair'?id:null;
    return popup('Prepare a workflow request',`${repairRun?'<p>The request includes action names, status and step number. The error text, file names and contents stay here. Check any uncertain action before testing the replacement.</p>':''}<p>Select only aliases you want Copilot to see. The document omits private paths and URLs.</p>
     ${state.library.places.map(p=>tick('alias-'+p.alias,p.alias+' · '+p.kind,false)).join('')}
+    <label>Approved terminology and schema descriptions<textarea id="terms" maxlength="2000" placeholder="Example: region means sales area"></textarea></label>
+    <p>Use only approved definitions. Keep real records, credentials and private addresses out.</p>
+    ${tool('loadTerms','Load saved terms')}${tick('keepTerms','Remember these terms locally',false)}
     <label>Get the reply ${opt('designSource','manual',{manual:'Paste or import a reply',teams:'Verified Teams pop-out'})}</label>
     <p>Teams needs an unlocked, verified private conversation. A proposal never runs on arrival.</p>`,tool('begin','Start request','','primary'));
+ case 'loadTerms':$('#terms').value=await desk('terms');return;
  case 'begin':
-    await designApi('design','',{repair:repairRun,connector:$('#designSource').value,aliases:state.library.places.filter(x=>$('#alias-'+x.alias)?.checked).map(x=>x.alias)});page='Copilot';break;
+    await designApi('design','',{terms:$('#terms').value,remember:$('#keepTerms').checked,repair:repairRun,connector:$('#designSource').value,aliases:state.library.places.filter(x=>$('#alias-'+x.alias)?.checked).map(x=>x.alias)});page='Copilot';break;
  case 'proposal':{
    proposal=await designApi('preview',id);
    return popup('Review workflow proposal',`<p>Check every field. This draft has no permissions. It will open as a new task.</p>
     ${proposal.repair?`<p>Original · ${e(proposal.repair.actions.join(' → '))}</p><p>Proposed · ${e(proposal.job.steps.map(s=>s.op).join(' → '))}</p>`:''}
-    <pre>${e(pretty(proposal.job))}</pre>${proposal.script?`<p>Source proposed by Copilot. Python has your account permissions. Only store reviewed, approved code.</p><pre>${e(proposal.script.text)}</pre>${tick('reviewCode','I reviewed this source and want a local copy',false)}`:''}`,
+    ${summaryPanel(proposal.job)}<pre>${e(pretty(proposal.job))}</pre>${proposal.script?`<p>Source proposed by Copilot. Python has your account permissions. Only store reviewed, approved code.</p><pre>${e(proposal.script.text)}</pre>${tick('reviewCode','I reviewed this source and want a local copy',false)}`:''}`,
      tool('discard','Reject',id,'danger')+tool('adopt','Open draft',id,'primary'));
  }
  case 'discard':await designApi('discard',id,{pin:proposal.pin});break;
@@ -288,7 +300,7 @@ async function extras(cmd,id){
  case 'connect':case 'unlink':await desk('link',id,{enable:cmd==='connect',pin:routePreview?.pin});break;
  case 'preferences':{
    const p=state.preferences;
-   return popup('Your laptop',`<label>Speed ${opt('speed',p.mode,{adaptive:'Adaptive',light:'Lightweight · one job',fast:'Performance · configured limits'})}</label>
+   return popup('Your laptop',`<label>Speed ${opt('speed',p.mode,{adaptive:'Balanced · adaptive',light:'Quiet · one job',fast:'Performance · configured limits'})}</label>
     ${tick('dnd','Do not disturb · hold interactive tasks and mute alerts',p.dnd)}
     ${promptField('quiet','Quiet hours',p.quiet,'22:00-07:00')}
     ${tick('errors','Ask for help using fixed error summaries on linked Teams tasks',p.errors)}

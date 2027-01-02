@@ -21,3 +21,20 @@ async function jobCommand(action,id) {
     ['-m','autoweb','jobs',action,id],{cwd:new URL('../',import.meta.url),windowsHide:true});
   return JSON.parse(stdout);
 }
+
+/** Expand a local recipe for review. No registration, browser or worker is started. */
+export async function compileJob(job, values = {}) {
+  const {execFile}=await import('node:child_process');
+  const payload=JSON.stringify({job,values});
+  if (Buffer.byteLength(payload)>1024**2) throw Error('Choose a recipe up to 1 MiB.');
+  return new Promise((resolve,reject)=>{
+    const child=execFile(process.env.AUTOWEB_PYTHON || (process.platform==='win32'?'python':'python3'),
+      ['-m','autoweb','jobs','compile'],{cwd:new URL('../',import.meta.url),windowsHide:true,maxBuffer:4*1024**2},
+      (error,stdout,stderr)=>{
+        if(error) return reject(Error(stderr.trim() || 'Could not compile the job.'));
+        try { resolve(JSON.parse(stdout)); } catch (e) { reject(e); }
+      });
+    child.stdin.on('error',reject);
+    child.stdin.end(payload);
+  });
+}

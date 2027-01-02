@@ -1,6 +1,7 @@
 """Export one approved SQL Lab SELECT to a new local CSV using Edge or Chrome."""
 import argparse
 import csv
+from contextvars import ContextVar
 from datetime import datetime
 import json
 import os
@@ -10,6 +11,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+stage_observer=ContextVar("stage_observer",default=None)
 
 HERE = Path(__file__).resolve().parent
 LIMITS = json.loads((HERE / "sql_lab_controls.json").read_text(encoding="utf8"))["limits"]
@@ -87,7 +90,12 @@ def _browser(job, checkpoint=None):
             diagnostic = None
             for line in proc.stdout:
                 message = json.loads(line)
-                if "stage" in message and checkpoint is not None:
+                if "progress" in message:
+                    observe=stage_observer.get()
+                    if observe and type(message["progress"]) is int and message.get("phase") in (
+                            "SELECT","CREATE","submitted","complete"):
+                        observe(message["progress"],message["phase"])
+                elif "stage" in message and checkpoint is not None:
                     # A database write cannot start until its local receipt is durable.
                     checkpoint(message["stage"], message["status"])
                     proc.stdin.write('"ok"\n')

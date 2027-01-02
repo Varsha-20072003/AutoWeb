@@ -1,6 +1,8 @@
 # Using AutoWeb
 
-For guided creation, background execution, missed runs and safe draft reviews, use the [5.0 everyday guide](everyday.md). Share the [designer master guide](Copilot-Designer.md) with the matching session instructions when requesting a new workflow. The existing registered-task protocol is separate.
+**[AutoWeb 6 assistant and recipes](assistant.md)**. Use Ctrl+K to reach any page named below. Create includes Explore, Templates, Copilot and Record. Automations includes Schedule, Inbox and Library. Activity includes Approvals, History and Recovery. Windows and private chat integrations remain in preview.
+
+For guided creation, background execution, missed runs and safe draft reviews, use the [everyday guide](everyday.md). Share the [designer master guide](Copilot-Designer.md) with the matching session instructions when requesting a new workflow. The existing registered-task protocol is separate.
 
 ## First five minutes
 

@@ -303,6 +303,7 @@ class Release(unittest.TestCase):
             page.wait_for("[data-cmd=lib-openDraft]")
             self.assertEqual(page.locator("[data-cmd=queue]").count(),1)
             self.store.save(Job("Report").step("sample").spec)
+            click("nav [data-id=Automations]")
             click("nav [data-id=Library]")
             page.wait_for("[data-cmd=lib-openDraft]")
             click("[data-cmd=lib-openDraft]")

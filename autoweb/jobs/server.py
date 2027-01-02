@@ -35,6 +35,12 @@ class Studio:
     def dispatch(self, action, data):
         r, store = self.runner,self.store
         ident = data.get("id")
+        if action=="readiness":
+            from .health import checks, probe
+            return probe(r,data["browser"],data["mode"]) if "browser" in data else checks(r)
+        if action=="compile":
+            from .recipe import materialize
+            return materialize(data["job"],data.get("values"))
         if action=="console":
             return console.dispatch(self,data)
         if action=="library":
@@ -104,6 +110,7 @@ class Studio:
                 require(hashlib.sha256(content).hexdigest()==run["sha"], "File changed. Cancel and queue it again.")
                 review = content.decode("utf-8-sig")
             with store.db() as db:
+                run["files"]=[dict(x) for x in db.execute("SELECT name,path FROM named_files WHERE run=?",(ident,))]
                 totals = db.execute("SELECT counts FROM totals WHERE run=?",(ident,)).fetchone()
                 run["counts"] = json.loads(totals[0]) if totals else {}
                 run["checkpoints"]=[dict(step=item["step"],**json.loads(item["data"])) for item in db.execute("SELECT * FROM checkpoints WHERE run=?",(ident,))]
@@ -137,8 +144,13 @@ class Studio:
             return desktop.windows()
         if action=="arm":
             require(r.capture_key,"Ctrl+Alt+F8 is unavailable.")
-            selected = next((w for w in desktop.windows() if w["hwnd"]==data["hwnd"]),None)
-            require(selected, "The window closed. Refresh the window list and choose again.")
+            handles=data.get("windows",[data.get("hwnd")])
+            require(isinstance(handles,list) and 1<=len(handles)<=8 and all(type(x) is int for x in handles)
+                    and len(set(handles))==len(handles),"Choose one to eight distinct windows.")
+            available=desktop.windows()
+            selected=[w for w in available if w["hwnd"] in handles]
+            require(len(selected)==len(handles) and all(len(desktop.match(available,w))==1 for w in selected),
+                    "Each window needs a unique title in its app. Refresh and choose again.")
             with r.lock:
                 require(not r.worker and not r.recording and not r.browser_recording and not r.copilot.live,
                         "Finish the current run, recording or live chat session first.")
@@ -154,8 +166,7 @@ class Studio:
                 r.recording, r.captures, r.alert = None, [], ""
             if not captures:
                 return []
-            first = captures[0]
-            return [dict(op="desktop",action="focus",app=first["app"],title=first["title"]),*captures]
+            return desktop.sequence(captures)
         if action.startswith("record-"):
             with self.lock:
                 if action=="record-open":
@@ -226,7 +237,7 @@ def studio(runner,token):
             self.wfile.write(content)
 
         def do_GET(self):
-            assets = {"/everyday.js":("everyday.js","text/javascript"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),"/app.css":("app.css","text/css")}
+            assets = {"/assistant.js":("assistant.js","text/javascript"),"/everyday.js":("everyday.js","text/javascript"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),"/app.css":("app.css","text/css")}
             if self.headers.get("Host")!=address or self.path not in assets:
                 return self.send(404,b"{}")
             name,kind = assets[self.path]

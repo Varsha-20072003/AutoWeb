@@ -12,7 +12,7 @@ import time
 import threading
 import uuid
 
-from . import inputs, everyday, feedback
+from . import inputs, everyday, feedback, reports
 from .schedules import check_graph, due_time, next_time
 from .capacity import available, capacity, resources
 from .model import RISK, VERSION, encode, fingerprint, home, require, validate
@@ -70,7 +70,7 @@ class Store:
         self.seen = {}
         self.session = uuid.uuid4().hex
         with self.db() as db:
-            db.executescript(everyday.SCHEMA+feedback.SCHEMA+"""
+            db.executescript(everyday.SCHEMA+feedback.SCHEMA+reports.SCHEMA+"""
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS jobs(
               id TEXT PRIMARY KEY, spec TEXT, enabled INTEGER, anchor REAL, last REAL, error TEXT DEFAULT '');
@@ -96,7 +96,7 @@ class Store:
 
     @contextmanager
     def poll_connection(self):
-        """Reuse SQLite's schema cache only within one dashboard poll, on this thread."""
+        """Reuse the SQLite schema cache within one owning thread, without an open transaction."""
         with self.db() as db:
             self.connections.poll=db
             try:
@@ -127,7 +127,8 @@ class Store:
             return json.loads(row[0]) if row else None
 
     def prepare(self, job):
-        job = json.loads(encode(validate(job)))
+        from .recipe import materialize
+        job = json.loads(encode(materialize(job)))
         for obj, key in ((job,"source"),(job["trigger"],"folder")):
             if obj.get(key):
                 path = Path(obj[key])
@@ -168,6 +169,7 @@ class Store:
             db.execute("""UPDATE runs SET status='cancelled',finished=?,
                           event=CASE WHEN event LIKE 'copilot/%' OR event LIKE 'retry/%' OR event LIKE 'trial/%' THEN event END
                           WHERE job=? AND status IN ('queued','review')""", (now, ident))
+            db.execute("DELETE FROM row_sets WHERE run IN (SELECT id FROM runs WHERE job=?)",(ident,))
             db.execute("DELETE FROM grants WHERE job=?", (ident,))
             db.execute("DELETE FROM routes WHERE job=?",(ident,))
             db.execute("DELETE FROM step_grants WHERE job=?",(ident,))
@@ -217,6 +219,22 @@ class Store:
         if expected:
             require(job == expected, "Job changed during scheduling.")
         now = time.time() if now is None else now
+        collect = job["steps"][0]["op"]=="collect"
+        report_day=None
+        collected=None
+        if event and event.startswith("retry/"):
+            report_day=self.sql_date(self.get(event[6:])).isoformat()
+        if event and event.startswith("after/") and job["trigger"]["kind"]=="after":
+            parent=self.get(event[6:])
+            require(parent["job"]==job["trigger"]["job"] and parent["status"]=="done"
+                    and not (parent["event"] or "").startswith(("trial/","copilot/")),
+                    "The prerequisite is no longer available.")
+            report_day=self.sql_date(parent).isoformat()
+            if source:
+                with self.db() as db:
+                    receipt=db.execute("SELECT sha FROM artifacts WHERE run=?",(parent["id"],)).fetchone()
+                if receipt:
+                    expected_sha=receipt[0]
         if trial:
             require(job["version"]==2 and event is None,"Choose a version 2 task for supervised testing.")
             event="trial/"+uuid.uuid4().hex
@@ -240,6 +258,15 @@ class Store:
         if not trial and job["trigger"]["kind"]=="after_all":
             require(len(dependencies)==len(job["trigger"]["jobs"]) and event=="after/"+fingerprint(dependencies),
                     "This task starts automatically after all prerequisites succeed.")
+        if job["trigger"]["kind"]=="after_all" and (collect or not trial and job["trigger"].get("pairBy")=="date"):
+            with self.db() as db:
+                anchor=db.execute("SELECT anchor FROM jobs WHERE id=?",(ident,)).fetchone()[0]
+                group,day,_=reports.batch(db,job,anchor,trial)
+            require(group and (trial or list(dependencies)==[row["id"] for row in group]),
+                    "Wait for a matching, successful set of prerequisite reports.")
+            report_day=day or None
+            if collect:
+                collected=reports.collect_inputs(self,group)
         if job["trigger"]["kind"] == "after" and not event:
             raise ValueError("Run the prerequisite first. This job starts on its success.")
         source = source or job.get("source")
@@ -267,7 +294,7 @@ class Store:
         if source and job["trigger"]["kind"] == "watch" and event is None:
             event = "inbox/" + sha
         require(expected_sha is None or sha == expected_sha, "The registered input changed. Review it locally.")
-        manifest = inputs.snapshot(job)
+        manifest = {**(collected or {}),**inputs.snapshot(job)}
         inbox="inbox/"+(fingerprint(manifest) if job.get("policy",{}).get("inputs")=="combine" else sha)
         if event and event.startswith("inbox/"):
             event=inbox
@@ -278,6 +305,11 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute("SELECT * FROM jobs WHERE id=?", (ident,)).fetchone()
             require((trial or current["enabled"]) and current["spec"] == encode(job), "Job disabled or changed.")
+            if job["version"]==2 and not event and not (ops & (RISK|{"monitor"})):
+                duplicate=db.execute("""SELECT id FROM runs WHERE job=? AND approval=? AND event IS NULL
+                                      AND status IN ('review','queued') LIMIT 1""",(ident,token)).fetchone()
+                if duplicate:
+                    return duplicate[0]
             for parent,task in zip(dependencies,[] if trial else job["trigger"].get("jobs",[]),strict=True):
                 ready = db.execute("""SELECT 1 FROM runs WHERE id=? AND job=? AND status='done'
                             AND finished>=? AND coalesce(event,'') NOT LIKE 'copilot/%' AND coalesce(event,'') NOT LIKE 'trial/%'
@@ -310,6 +342,8 @@ class Store:
                 (id,job,spec,event,status,priority,created,source,sha,approval) VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (rid,ident,encode(job),event,status,job.get("priority",5),now,str(source or ""),sha,token))
             if db.execute("SELECT changes()").fetchone()[0]:
+                if report_day:
+                    db.execute("INSERT INTO report_days VALUES(?,?)",(rid,report_day))
                 if trial:
                     db.execute("INSERT INTO trial_inputs VALUES(?,?,?)",(rid,sha,inbox))
                     db.execute("INSERT INTO trials(run,job,pin) VALUES(?,?,?)",(rid,ident,everyday.trial_pin(job)))
@@ -332,7 +366,10 @@ class Store:
             require(row["status"] == "review", "This run is no longer awaiting approval.")
             require(grant(json.loads(row["spec"]), row["sha"],row["inputs"]) == token,
                     "The runtime changed. Refresh the review before approving.")
-            require(inputs.snapshot(json.loads(row["spec"]))==row["inputs"],"Secondary inputs changed. Queue a new run.")
+            if json.loads(row["spec"])["steps"][0]["op"]=="collect":
+                require(all(digest(k)==v for k,v in row["inputs"].items()),"A prerequisite output changed.")
+            else:
+                require(inputs.snapshot(json.loads(row["spec"]))==row["inputs"],"Secondary inputs changed. Queue a new run.")
             require(not row["source"] or digest(row["source"]) == row["sha"], "Input changed. Reject this run and queue again.")
         else:
             require(decision in ("cancel", "resolved"), "Unknown review decision.")
@@ -432,7 +469,12 @@ class Store:
                 elif kind=="after_all":
                     ready = []
                     with self.db() as db:
-                        for task in t["jobs"]:
+                        if t.get("pairBy")=="date":
+                            group,day,missing=reports.batch(db,job,row["anchor"])
+                            ready=[item["id"] for item in group]
+                            if day and missing:
+                                error="Waiting for "+day+" · "+", ".join(missing)
+                        for task in ([] if t.get("pairBy")=="date" else t["jobs"]):
                             result = db.execute("""SELECT id FROM runs WHERE job=? AND status='done'
                               AND finished>=? AND coalesce(event,'') NOT LIKE 'copilot/%' AND coalesce(event,'') NOT LIKE 'trial/%'
                               AND NOT EXISTS (SELECT 1 FROM links WHERE parent=runs.id AND child=?)
@@ -468,6 +510,9 @@ class Store:
         """A retry keeps the original local date, even after an overnight hold."""
         seen = set()
         with self.db() as db:
+            pinned=db.execute("SELECT day FROM report_days WHERE run=?",(run["id"],)).fetchone()
+            if pinned:
+                return datetime.fromisoformat(pinned[0]).date()
             while (run["event"] or "").startswith("retry/"):
                 parent = run["event"][6:]
                 require(parent not in seen, "Invalid retry history. Check previous attempts.")
@@ -510,7 +555,7 @@ class Store:
                 db.execute("DELETE FROM artifacts WHERE run=?",(row["id"],))
                 db.execute("DELETE FROM totals WHERE run=?",(row["id"],))
                 db.execute("DELETE FROM timeline WHERE run=?",(row["id"],))
-                for table in ("checkpoints","waits","notices","metrics","volumes","feedback","connectivity"):
+                for table in ("progress","named_files","row_sets","checkpoints","waits","notices","metrics","volumes","feedback","connectivity"):
                     db.execute(f"DELETE FROM {table} WHERE run=?",(row["id"],))
                 db.execute("""UPDATE runs SET status='archived',spec='{}',source='',message='',output='',
                         approval='',sha='' WHERE id=?""",(row["id"],))
@@ -561,6 +606,13 @@ class Store:
                        (status,message,str(output or ""),time.time(),ident))
 
             if updated.rowcount and status=="done":
+                # Keep a single accepted change baseline. Pending, failed and trial runs cannot replace it.
+                baseline=db.execute("""SELECT s.pin FROM row_sets s JOIN runs r ON r.id=s.run
+                    WHERE s.run=? AND coalesce(r.event,'') NOT LIKE 'trial/%'""",(ident,)).fetchone()
+                if baseline:
+                    db.execute("DELETE FROM row_sets WHERE pin=? AND run<>?",(baseline[0],ident))
+                else:
+                    db.execute("DELETE FROM row_sets WHERE run=?",(ident,))
                 db.execute("UPDATE trials SET completed=? WHERE run=?",(time.time(),ident))
 
     def recover(self):
@@ -622,6 +674,12 @@ class Store:
                 ORDER BY created DESC LIMIT 300""")
             runs.extend(dict(r) for r in recent)
             extra=everyday.status(db)
+            from statistics import median
+            durations={}
+            for r in runs:
+                if r["status"]=="done" and r["started"] and r["finished"]:
+                    durations.setdefault(r["job"],[]).append(max(0,r["finished"]-r["started"]))
+            extra["estimates"]={k:round(median(v[:10]),1) for k,v in durations.items() if len(v)>=2}
             completed = db.execute("SELECT count(*) FROM runs WHERE status='done' AND finished>=?",(midnight,)).fetchone()[0]
         return dict(**extra,jobs=jobs,runs=runs,paused=bool(self.setting("paused")),root=str(self.root),
                     schedule=schedule,revisions=revisions,completedToday=completed)

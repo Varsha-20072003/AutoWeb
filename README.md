@@ -1,4 +1,4 @@
-# AutoWeb 5.0.0-preview.2
+# AutoWeb 6.0.0-preview.1
 
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
@@ -6,27 +6,20 @@ Drive a locally installed Chrome or Edge browser from Python or JavaScript. One 
 
 ### Current three-note release
 
-[AutoWeb 5.0.0-preview.2 · 147 files · release commit e550a8c](https://github.com/Varsha-20072003/AutoWeb/commit/e550a8c61d1acda7802b6f21081aadd3cfa8ab54)
+See the [published Windows guide](https://github.com/Varsha-20072003/AutoWeb/blob/main/docs/start-here.md) for the verified installer and its digest.
 
-**Trusted release SHA-256**
+## What's new in the 6.0 preview
 
-```text
-71ff0d65189cc6d4ca242db9dbd505d03b3156fb35b119ce897ff32e6b9cee19
-```
+**[Start with the five-minute assistant walkthrough](docs/assistant.md)**. Try **Home → Check my computer**, then **Create → Try a recipe**. The example produces an Excel report with a total of 48, a chart, highlighted amounts and grouped totals.
 
-For an existing installation, finish running tasks and exit the runner. Use CMD in the outer folder containing `setup.py`. Run one command at a time and launch Studio only after verification succeeds.
+- **Create** suggests a starting point from a short description. Use Ctrl+K to find a tool. Combine recorded routines in a supervised draft or review a scoped proposal from Copilot.
+- **Activity → Recovery** explains missed schedules, waits and unconfirmed outcomes. Match delayed reports by local reporting date and resume verified local transformations.
+- **Reports** compares completed tables, checks output receipts, and saves local copies. New SQL options include typed date and integer parameters and business-day dates.
+- [Version 3 recipes](examples/regional.recipe.json) support parameter forms, reusable step groups and named outputs. Studio, Python and JavaScript expand them to the existing version 2 execution format.
 
-```cmd
-python setup.py update --sha256 71ff0d65189cc6d4ca242db9dbd505d03b3156fb35b119ce897ff32e6b9cee19
-python setup.py verify --sha256 71ff0d65189cc6d4ca242db9dbd505d03b3156fb35b119ce897ff32e6b9cee19
-AutoWeb\tools\Start-AutoWeb.bat
-```
+**Preview status**. After upgrading, re-test version 2 jobs, renew approvals and recheck private chat destinations. The [Windows release gates](docs/qa-6-preview.md) remain open.
 
-Keep your outer installer if it is version 3.1 or newer. For an older installer, replace just the outer [setup.py](https://github.com/Varsha-20072003/AutoWeb/blob/e550a8c61d1acda7802b6f21081aadd3cfa8ab54/setup.py). For a first install, follow the [installation steps](docs/start-here.md#1-update-or-install). The digest above identifies the published package at its release commit. Later documentation edits on `main` do not change that package.
-
-## What's new in the 5.0 preview
-
-**Preview 2** fixes upgrade and retry behavior, restores backup discovery on a fresh workspace, and keeps local schedules moving during slow connection checks. Review [QA results and the remaining Windows checks](docs/qa-preview-2.md). After updating, test your version 2 tasks again before enabling them and relink any approved Teams connections.
+## Background scheduling and recovery
 
 Start at **Home → Guided setup → First report**. The [everyday guide](docs/everyday.md) walks through setting up a task, verifying it, recovering missed dates and making reports with Copilot.
 

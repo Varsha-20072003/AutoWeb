@@ -7,9 +7,10 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from ..tools.sheets import MAIN, REL, PKG, _column, write_workbook
 from .model import require
+from .reports import threshold
 
 
-def report(path,rows,label,value):
+def report(path,rows,label,value,*,pivot=False,below=None):
     require(rows and len(rows)<=100000,"Supply 1–100,000 rows for a chart. Stream larger tables.")
     require(all(label in r and value in r and r.keys()==rows[0].keys() for r in rows),
             "Choose existing label and amount columns in a consistent table.")
@@ -26,7 +27,11 @@ def report(path,rows,label,value):
     end=min(last,51)
     with TemporaryDirectory(dir=path.parent) as tmp:
         book=Path(tmp)/"base.xlsx"
-        write_workbook(book,{"Summary":[{"Rows":len(rows),"Total":"0","Chart":"First 50 rows"}],"Data":rows})
+        sheets={"Summary":[{"Rows":len(rows),"Total":"0","Chart":"First 50 rows"}],"Data":rows}
+        if pivot:
+            from .actions import transform
+            sheets["By group"]=transform(rows,dict(op="group",key=label,column=value))
+        write_workbook(book,sheets)
         with ZipFile(book) as src, ZipFile(path,"x",ZIP_DEFLATED) as dest:
             for name in src.namelist():
                 data=src.read(name)
@@ -52,13 +57,17 @@ def report(path,rows,label,value):
                         ET.SubElement(total,ns+"f").text=f"SUM(Data!{col}2:{col}{last})"
                         ET.SubElement(total,ns+"v").text=str(sum(amounts))
                         ET.SubElement(sheet,ns+"drawing",{"{"+REL+"}id":"drawing"})
-                    else:
+                    elif name.endswith("sheet2.xml"):
                         for i,row in enumerate(sheet.find(ns+"sheetData")):
                             if i:
                                 cell=row[index]
                                 cell.remove(cell[0])
                                 cell.set("t","n")
                                 ET.SubElement(cell,ns+"v").text=str(amounts[i-1])
+                        if below is not None:
+                            rule=ET.SubElement(sheet,ns+"conditionalFormatting",sqref=f"{col}2:{col}{last}")
+                            item=ET.SubElement(rule,ns+"cfRule",type="cellIs",operator="lessThan",priority="1",dxfId="0")
+                            ET.SubElement(item,ns+"formula").text=threshold(below)
                     data=ET.tostring(sheet,encoding="utf-8")
                 dest.writestr(name,data)
             dest.writestr("xl/styles.xml",f'''<styleSheet xmlns="{MAIN}">
@@ -66,7 +75,8 @@ def report(path,rows,label,value):
               <fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
               <borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs>
               <cellXfs count="2"><xf xfId="0"/><xf xfId="0" fontId="1" applyFont="1"/></cellXfs>
-              <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>''')
+              <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+              <dxfs count="1"><dxf><font><b/><color rgb="FFB42318"/></font></dxf></dxfs></styleSheet>''')
             for rel,target,kind in (("worksheets/_rels/sheet1.xml.rels","../drawings/drawing1.xml","drawing"),
                                     ("drawings/_rels/drawing1.xml.rels","../charts/chart1.xml","chart")):
                 dest.writestr("xl/"+rel,f'<Relationships xmlns="{PKG}"><Relationship Id="{kind}" Type="{REL}/{kind}" Target="{target}"/></Relationships>')
