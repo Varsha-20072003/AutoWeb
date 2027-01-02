@@ -1,5 +1,9 @@
 # AutoWeb 6.0.0-preview.1 | Start here
 
+**[Download the video lesson](https://github.com/Varsha-20072003/AutoWeb/raw/refs/heads/tutorials/AutoWeb-6.mp4)** · [Practice kit and chapter index](https://github.com/Varsha-20072003/AutoWeb/tree/tutorials) · [Read the transcript](https://github.com/Varsha-20072003/AutoWeb/blob/tutorials/Transcript.md)
+
+Start at 00:00 for installation, 02:50 for the first workbook, 05:43 for a weekday schedule, 07:05 for a practice website and Python, 10:18 for Copilot drafts, 12:28 for a registered task, 14:02 for SQL Lab or 16:24 for background work and recovery. The video uses synthetic examples and prepared Copilot replies. Copy the installer commands from this page for the current release.
+
 **Already installed?** Update once, verify, then launch Studio. For daily use, skip to [step 3](#3-launch-studio-any-day).
 
 [Copilot and CSV lookups](#try-copilot) · [Parallel SELECTs](sql-script.md#opt-in-parallel-select-groups) · [One CSV](#a-run-a-sql-file-and-download-one-csv) · [Several statements](#b-run-several-statements) · [Python](#c-run-sql-from-python) · [Scheduled Excel](#d-schedule-an-excel-report-without-code) · [Watched files](#e-process-files-as-they-arrive) · [Record a routine](#f-record-a-browser-or-windows-routine) · [Troubleshooting](#g-find-a-problem)

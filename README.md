@@ -1,5 +1,9 @@
 # AutoWeb 6.0.0-preview.1
 
+**[Watch the 19-minute walkthrough](https://github.com/Varsha-20072003/AutoWeb/raw/refs/heads/tutorials/AutoWeb-6.mp4)** · [Chapters and practice files](https://github.com/Varsha-20072003/AutoWeb/tree/tutorials) · [Transcript](https://github.com/Varsha-20072003/AutoWeb/blob/tutorials/Transcript.md)
+
+Follow the Windows setup, make a workbook in Studio, automate a local website with the recorder and Python, then try two Copilot workflows and plan a SQL Lab report. The video includes English narration and captions.
+
 Drive a locally installed Chrome or Edge browser from Python or JavaScript. One Node.js engine speaks the Chrome DevTools Protocol. Python uses a local subprocess and JSON lines. No package manager, extension, browser download, driver or hosted automation service is required.
 
 **[Start here on Windows](docs/start-here.md)** for a first install, updates and worked examples. Try [SQL to CSV](docs/start-here.md#a-run-a-sql-file-and-download-one-csv), [multi-stage scripts](docs/start-here.md#b-run-several-statements), [Python](docs/start-here.md#c-run-sql-from-python), [scheduled Excel reports](docs/start-here.md#d-schedule-an-excel-report-without-code) or [browser and Windows recording](docs/start-here.md#f-record-a-browser-or-windows-routine).
