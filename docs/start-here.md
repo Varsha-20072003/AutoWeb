@@ -6,7 +6,43 @@
 
 **New to this preview?** Start with the [five-minute walkthrough](assistant.md). Choose Home → Check my computer, then Create → Try a recipe. Ctrl+K finds a tool at any time. Recheck the private connector and registered tasks after a version change. Use the Windows rehearsal before relying on scheduled reports.
 
-See the [published Windows guide](https://github.com/Varsha-20072003/AutoWeb/blob/main/docs/start-here.md) for the current install, update and verify commands and the trusted release digest.
+**Release SHA-256**
+
+```text
+e49869922a1c2ee17514ed0412102b18281945d3680863b57897336b8f7840b2
+```
+
+Enter the shared notepad password only at the hidden password prompt. Compare the checksum above with the [release commit](https://github.com/Varsha-20072003/AutoWeb/commit/bdd92852fa0aa6a8a980d53060a736087beedb2b).
+
+## 1. Update OR install
+
+Use Windows Command Prompt (CMD). Open the **outer folder** that contains your standalone `setup.py`. The inner `AutoWeb` folder holds the installed program. Keep your own scripts outside that inner folder.
+
+Use Python 3.10+, Node.js 22.4+ and an approved installed Edge or Chrome. No pip or npm packages are needed.
+
+If you have the outer installer from 3.1 or newer, keep it. Otherwise copy this entire file into the outer folder as [setup.py](https://github.com/Varsha-20072003/AutoWeb/blob/bdd92852fa0aa6a8a980d53060a736087beedb2b/setup.py).
+
+Finish active tasks and choose **Settings → Exit runner** or exit from the tray. Closing a Studio tab leaves the runner active.
+
+If installed, run this command once.
+
+```cmd
+python setup.py update --sha256 e49869922a1c2ee17514ed0412102b18281945d3680863b57897336b8f7840b2
+```
+
+**First install only** — If there is no installation yet, use this command instead of update.
+
+```cmd
+python setup.py install --sha256 e49869922a1c2ee17514ed0412102b18281945d3680863b57897336b8f7840b2
+```
+
+## 2. Verify
+
+```cmd
+python setup.py verify --sha256 e49869922a1c2ee17514ed0412102b18281945d3680863b57897336b8f7840b2
+```
+
+Expect **157 verified files for AutoWeb 6.0.0-preview.1**. Stop if verification fails. After an upgrade, check Approvals for jobs that need a fresh review.
 
 ## 3. Launch Studio any day
 
